@@ -13,8 +13,8 @@ import os
 # Native names, in the order of the language menu (the site's order).
 LANGUAGES = (("en", "English"), ("es", "Español"), ("pt", "Português"), ("de", "Deutsch"),
              ("fr", "Français"), ("it", "Italiano"), ("pl", "Polski"), ("tr", "Türkçe"),
-             ("uk", "Українська"), ("ru", "Русский"), ("id", "Bahasa Indonesia"), ("ko", "한국어"),
-             ("zh", "中文"))
+             ("uk", "Українська"), ("be", "Беларуская"), ("ru", "Русский"), ("id", "Bahasa Indonesia"),
+             ("ko", "한국어"), ("zh", "中文"))
 CODES = tuple(code for code, _ in LANGUAGES)
 FALLBACK = "en"
 
@@ -97,7 +97,7 @@ def tr(text, **args):
 def plural_category(lang, n):
     """CLDR cardinal categories for whole numbers, for the app's languages."""
     n = abs(int(n))
-    if lang in ("ru", "uk"):
+    if lang in ("ru", "uk", "be"):
         if n % 10 == 1 and n % 100 != 11:
             return "one"
         if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:

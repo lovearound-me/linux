@@ -11,6 +11,7 @@
   <summary xml:lang="pl">Kliknij, kiedy o kimś myślisz</summary>
   <summary xml:lang="tr">Birini düşündüğünde dokun</summary>
   <summary xml:lang="uk">Натисни, коли думаєш про когось</summary>
+  <summary xml:lang="be">Націсні, калі думаеш пра кагосьці</summary>
   <summary xml:lang="ru">Нажми, когда думаешь о ком-то</summary>
   <summary xml:lang="id">Ketuk saat kamu memikirkan seseorang</summary>
   <summary xml:lang="ko">누군가 생각날 때 누르세요</summary>
@@ -30,6 +31,7 @@
     <p xml:lang="pl">Serduszko w zasobniku. Myślisz o kimś? Kliknij jego kółko, a krawędzie jego ekranu delikatnie rozświetlą się wybranym przez niego kolorem, a od dołu wypłyną emoji. Nie dowie się, od kogo.</p>
     <p xml:lang="tr">Sistem tepsisinde bir kalp. Birini mi düşünüyorsun? Dairesine dokun; ekranının kenarları seçtiği renkte yumuşakça parlasın, alttan emojiler yükselsin. Kimden geldiğini bilmeyecek.</p>
     <p xml:lang="uk">Сердечко в треї. Думаєш про когось — натисни на його кружечок, і краї його екрана м’яко засвітяться обраним ним кольором, а знизу спливуть смайлики. Від кого — не дізнається.</p>
+    <p xml:lang="be">Сэрцайка ў трэі. Думаеш пра кагосьці — націсні на яго кружок, і краі яго экрана мякка засвецяцца выбраным ім колерам, а знізу ўсплывуць смайлікі. Ад каго — ён не даведаецца.</p>
     <p xml:lang="ru">Сердечко в трее. Думаешь о ком-то — нажми на его кружок, и края его экрана мягко засветятся выбранным им цветом, а снизу всплывут смайлики. От кого — он не узнает.</p>
     <p xml:lang="id">Hati di baki sistem. Sedang memikirkan seseorang? Ketuk lingkarannya, dan tepi layarnya akan menyala lembut dengan warna pilihannya, sementara emoji melayang dari bawah. Dia tidak akan tahu dari siapa.</p>
     <p xml:lang="ko">트레이의 하트. 누군가가 생각나나요? 그 사람의 원을 누르면 상대 화면의 가장자리가 그 사람이 고른 색으로 은은하게 빛나고, 아래에서 이모지가 떠올라요. 누가 보냈는지는 몰라요.</p>

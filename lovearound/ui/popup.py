@@ -259,9 +259,11 @@ class MainView(Gtk.Box):
             text, names = tr("Нажми «+», чтобы добавить кружки"), ("caption-strong", "faint")
         else:
             text, names = " ", ("caption-strong",)
-        # With names under the circles the caption only says what just happened.
+        # With names under the circles there is no caption: the names say who, the
+        # tooltips say the rest, and a line that came and went on hover made the
+        # whole popup jump. Only the hint to add circles stays.
         named = model.get("circleNames")
-        self.caption.set_visible(not named or model.sent is not None or self.hovered == m.ANYONE_ID or just)
+        self.caption.set_visible(not named or (not close and bool(model.contacts)))
         self.caption.set_text(text)
         context = self.caption.get_style_context()
         for name in list(context.list_classes()):

@@ -208,6 +208,16 @@ class ServerTest(unittest.TestCase):
         self.assertIn(device.id, [d.id for d in api.devices()])
         api.delete_device(device.id)
 
+    def test_change_device(self):
+        from lovearound.api import API
+        api = API(Auth(MemoryStore(Session("uid", "me@example.com", "refresh-1"))))
+        device, _ = api.add_device("Лампа", ["receive"])
+        changed = api.change_device(device.id, {"name": "Котик", "quiet_hours": {"from": "23:00", "to": "08:00", "tz": "UTC"}})
+        self.assertEqual((changed.name, changed.quiet_hours["from"]), ("Котик", "23:00"))
+        self.assertEqual(api.change_device(device.id, {"quiet_hours": None}).quiet_hours, None)
+        self.assertTrue(api.new_device_token(device.id).startswith("dev_"))
+        api.delete_device(device.id)
+
 
 if __name__ == "__main__":
     unittest.main()

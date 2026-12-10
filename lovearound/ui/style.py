@@ -99,6 +99,14 @@ BASE = """
 .la .tokenbox { background-color: @input; border: 1px solid @hairline; border-radius: 8px; }
 .la .token { font-family: monospace; font-size: 12px; }
 .la .device { padding: 0 6px 0 10px; }
+.la button.device-row { padding: 7px 10px; border-radius: 0; }
+.la button.device-row:hover { background-color: @well; }
+.la .kind-icon { background-color: @well; border-radius: 8px; color: @ink; }
+.la .kind-icon.big-kind { background-color: @heartSoft; border-radius: 999px; color: @heartDeep; }
+.la .pause-chip { background-color: @heartSoft; color: @heartDeep; border-radius: 999px; padding: 5px 12px; font-size: 12.5px; }
+.la .card.blocked { background-color: alpha(@danger, 0.1); }
+.la .note.ok { color: @ok; }
+.la .note.danger { color: @danger; }
 """
 
 

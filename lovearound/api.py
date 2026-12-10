@@ -30,16 +30,37 @@ class Contact:
 
 @dataclass
 class Device:
-    """One of the user's own devices (a toy, a lamp, a board) with its own token."""
+    """One place the hearts go: a phone, a computer, Telegram, a watch, a lamp, a board."""
 
     id: str
     name: str
     capabilities: list
     last_seen_at: str = None
+    kind: str = None
+    online: bool = False
+    # Paired devices: what the device itself can do; None for a board made in an app.
+    requested_capabilities: list = None
+    accept_anyone: bool = False
+    # {"from": "23:00", "to": "08:00", "tz": "Europe/Lisbon"} or None.
+    quiet_hours: dict = None
+    # "all", "close" or a list of contact ids.
+    book: object = None
+    # A phone's pause: no notification until then.
+    paused_until: str = None
+    # Telegram: «Принимает» went off because the bot is blocked.
+    blocked: bool = False
+    # What the device told about itself (parts); None if nothing.
+    about: dict = None
+    # "phone": it talks through a phone over Bluetooth.
+    link: str = None
 
     @classmethod
     def from_json(cls, j):
-        return cls(str(j["id"]), j.get("name") or "", list(j.get("capabilities") or []), j.get("last_seen_at"))
+        requested = j.get("requested_capabilities")
+        return cls(str(j["id"]), j.get("name") or "", list(j.get("capabilities") or []), j.get("last_seen_at"),
+                   j.get("kind"), bool(j.get("online")), list(requested) if isinstance(requested, list) else None,
+                   bool(j.get("accept_anyone")), j.get("quiet_hours") or None, j.get("book"), j.get("paused_until"),
+                   bool(j.get("blocked")), j.get("about") or None, j.get("link"))
 
 
 class APIError(Exception):
@@ -104,6 +125,14 @@ class API:
 
     def delete_device(self, id_):
         self._request("DELETE", "v1/devices/" + id_)
+
+    def change_device(self, id_, change):
+        """Name, capabilities, accept_anyone, quiet_hours, book: the device as it is after."""
+        return Device.from_json(self._request("PATCH", "v1/devices/" + id_, change))
+
+    def new_device_token(self, id_):
+        """A board's new token, shown once; the old one stops at once."""
+        return self._request("POST", "v1/devices/%s/token" % id_)["token"]
 
     def delete_me(self):
         self._request("DELETE", "v1/me")

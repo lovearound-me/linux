@@ -337,3 +337,66 @@ class UpdateTest(unittest.TestCase):
         self.assertFalse(update.newer("", "0.2.9"))
         self.assertFalse(update.newer("<html>", "0.2.9"))
         self.assertFalse(update.newer("0.2.10\n0.2.11", "0.2.9"))
+
+
+class DeviceKindsTest(unittest.TestCase):
+    """The kinds of device as every app shows them (Android's DeviceKinds.kt, the web's device-kinds.js)."""
+
+    NOW = datetime.datetime(2026, 12, 10, 12, 0, tzinfo=datetime.timezone.utc)
+
+    @staticmethod
+    def device(kind, **more):
+        from lovearound.api import Device
+        return Device.from_json({"id": "x", "kind": kind, "name": "Name", "capabilities": ["receive"], **more})
+
+    def status(self, d):
+        from lovearound import device_kinds as k
+        return k.status_line(d, self.NOW, hhmm=lambda t: t.strftime("%H:%M"), ago=lambda t: "AGO")
+
+    def test_kinds(self):
+        from lovearound import device_kinds as k
+        self.assertEqual(k.kind_info("ios"), ("apps", "phone", "iPhone"))
+        self.assertEqual(k.kind_info("android"), ("apps", "phone", "Телефон Android"))
+        self.assertEqual(k.kind_info("macos"), ("apps", "laptop", "Mac"))
+        self.assertEqual(k.kind_info("linux"), ("apps", "monitor", "Linux"))
+        self.assertEqual(k.kind_info("telegram"), ("apps", "telegram", "Telegram"))
+        self.assertEqual(k.kind_info("wearos"), ("things", "watch", "Часы Wear OS"))
+        self.assertEqual(k.kind_info("custom"), ("things", "cpu", "Своя плата"))
+        self.assertEqual(k.kind_info("fridge"), ("things", "chip", "Устройство"))
+        self.assertEqual(k.kind_info(None), ("things", "chip", "Устройство"))
+
+    def test_phone_pause(self):
+        self.assertEqual(self.status(self.device("ios", paused_until="2026-12-10T18:00:00Z")), ("на паузе до 18:00", None))
+        self.assertEqual(self.status(self.device("ios", paused_until="2026-12-10T08:00:00Z")), ("принимает", None))
+        self.assertEqual(self.status(self.device("android", paused_until="soon")), ("принимает", None))
+        self.assertEqual(self.status(self.device("android", capabilities=[])), ("не принимает", None))
+
+    def test_telegram_blocked(self):
+        self.assertEqual(self.status(self.device("telegram", capabilities=[], blocked=True)),
+                         ("Не принимает: бот заблокирован", "danger"))
+        self.assertEqual(self.status(self.device("telegram")), ("принимает", None))
+
+    def test_online_or_seen(self):
+        self.assertEqual(self.status(self.device("macos", online=True)), ("в сети", "ok"))
+        self.assertEqual(self.status(self.device("windows", last_seen_at="2026-12-09T12:00:00Z")), ("был в сети AGO", None))
+        self.assertEqual(self.status(self.device("linux")), ("ещё не подключался", None))
+        self.assertEqual(self.status(self.device("lamp", online=True)), ("в сети", "ok"))
+        self.assertEqual(self.status(self.device("watchos", capabilities=["receive", "send"], online=True)),
+                         ("принимает и отправляет", None))
+
+    def test_sections(self):
+        from lovearound import device_kinds as k
+        apps = ["receive", "who", "name"]
+        for kind in ("ios", "macos", "telegram"):
+            self.assertEqual(k.sections(self.device(kind)), apps, kind)
+        self.assertEqual(k.sections(self.device("wearos", requested_capabilities=["receive", "send"])),
+                         ["who", "book", "does", "name"])
+        self.assertEqual(k.sections(self.device("custom")), ["who", "does", "name", "token"])
+
+    def test_removal_and_groups(self):
+        from lovearound import device_kinds as k
+        self.assertEqual([k.removal(self.device(kind)) for kind in ("ios", "macos", "telegram", "lamp", "watchos")],
+                         ["hide", "hide", "unlink", "disconnect", "disconnect"])
+        lamp, board, mac = self.device("lamp"), self.device("custom"), self.device("macos")
+        self.assertEqual(k.groups([lamp, board]), [("things", [lamp, board])])
+        self.assertEqual(k.groups([lamp, mac]), [("apps", [mac]), ("things", [lamp])])

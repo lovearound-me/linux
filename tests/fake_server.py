@@ -122,8 +122,17 @@ def handle(server, msg, path, query):
             return reply(msg, 201, {"device": device, "token": "dev_" + "x" * 40})
         return reply(msg, 200, {"devices": fake.devices})
     if route.startswith("devices/"):
-        id_ = route.split("/", 1)[1]
-        fake.devices[:] = [d for d in fake.devices if d["id"] != id_]
+        id_, _, rest = route.split("/", 1)[1].partition("/")
+        device = next((d for d in fake.devices if d["id"] == id_), None)
+        if device is None:
+            return reply(msg, 404, {"error": "not found"})
+        if rest == "token" and method == "POST":
+            return reply(msg, 200, {"token": "dev_" + "y" * 40})
+        if method == "PATCH":
+            fake.patches.append({"id": id_, **j})
+            device.update(j)
+            return reply(msg, 200, device)
+        fake.devices.remove(device)
         return reply(msg, 204)
     return reply(msg, 404, {"error": "not found"})
 
@@ -140,6 +149,34 @@ def on_socket(server, msg, path, conn):
     conn.send_text(json.dumps({"type": "ready"}))
 
 
+def demo_devices():
+    """One of each kind, as Android's Demo.kt (for screenshots: --devices)."""
+    import datetime
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    def at(hours):
+        return (now + datetime.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    receive = ["receive"]
+    quiet = {"from": "23:00", "to": "08:00", "tz": "Europe/Lisbon"}
+    return [
+        {"id": "a1", "kind": "android", "name": "Android", "capabilities": receive, "requested_capabilities": receive,
+         "accept_anyone": True, "last_seen_at": at(-0.02)},
+        {"id": "a2", "kind": "ios", "name": "iPhone", "capabilities": receive, "requested_capabilities": receive,
+         "accept_anyone": True, "quiet_hours": quiet, "paused_until": at(4), "last_seen_at": at(-2)},
+        {"id": "a3", "kind": "linux", "name": "Этот компьютер", "capabilities": receive, "requested_capabilities": receive,
+         "accept_anyone": True, "online": True, "last_seen_at": at(0)},
+        {"id": "a4", "kind": "windows", "name": "Рабочий ноутбук", "capabilities": receive,
+         "requested_capabilities": receive, "last_seen_at": at(-24)},
+        {"id": "a5", "kind": "telegram", "name": "Telegram", "capabilities": [], "requested_capabilities": receive,
+         "accept_anyone": True, "blocked": True},
+        {"id": "d1", "kind": "wearos", "name": "Galaxy Watch", "capabilities": ["receive", "send"],
+         "requested_capabilities": ["receive", "send"], "book": "close", "last_seen_at": at(-0.1)},
+        {"id": "d2", "kind": "lamp", "name": "Котик на полке", "capabilities": receive, "requested_capabilities": receive,
+         "online": True, "accept_anyone": True, "quiet_hours": quiet},
+        {"id": "d3", "kind": "custom", "name": "Кнопка на столе", "capabilities": ["send"], "last_seen_at": at(-0.1)},
+    ]
+
+
 def make_server(port):
     server = Soup.Server()
     server.add_websocket_handler("/v1/stream", None, None, on_socket)
@@ -151,6 +188,8 @@ def make_server(port):
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     server = make_server(port)
+    if "--devices" in sys.argv:
+        fake.devices[:] = demo_devices()
     if "--seed" in sys.argv:
         fake.seed(["Мама", "Папа", "Аня", "Миша", "Бабушка", "Катя", "Дима", "Лена", "Серёжа"])
     print("listening on", port, flush=True)

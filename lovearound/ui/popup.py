@@ -34,9 +34,10 @@ RELOGIN_TEXT = N_("Чтобы сигналы светились по краям 
 
 
 class MainView(Gtk.Box):
-    def __init__(self, model):
+    def __init__(self, model, system):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.model = model
+        self.system = system
         self.hovered = None
         self.signature = None
         self.circles = {}
@@ -111,6 +112,11 @@ class MainView(Gtk.Box):
         elif model.is_paused:
             self.banners.pack_start(w.banner("weather-clear-night-symbolic", tr("{pause}. Сигналы не придут.", pause=model.pause_text()),
                                              w.button(tr("Снять"), "textlink", action=model.resume)), False, False, 0)
+        # Read on each refresh (each opening too): the file can be removed in the desktop's startup settings.
+        if model.get("receiveHere") and not self.system.autostart_enabled():
+            self.banners.pack_start(w.banner("system-shutdown-symbolic",
+                                             tr("Love Around не запускается при входе: после перезагрузки сердечки не придут, пока его не откроешь."),
+                                             w.button(tr("Включить"), "textlink", action=self._autostart_on)), False, False, 0)
         self.banners.show_all()
 
         self._fill_circles()
@@ -318,6 +324,11 @@ class MainView(Gtk.Box):
         button.add(box)
         return button
 
+    def _autostart_on(self):
+        """Like the switch in Settings; changed() redraws this banner and that switch."""
+        self.system.set_autostart(True)
+        self.model.changed()
+
     def _share(self):
         """No share sheet here: the invite with a line of text goes to the clipboard, for a chat."""
         if not self.model.invite_url:
@@ -388,7 +399,7 @@ class Popup(Gtk.Window):
             elif wanted[0] == "add":
                 self.view = forms.AddForm(self.model, wanted[1], on_back=self._back, on_added=lambda _: self._back())
             else:
-                self.view = MainView(self.model)
+                self.view = MainView(self.model, self.app.system)
             self.root.pack_start(self.view, True, True, 0)
             self.view.show_all()
             if hasattr(self.view, "focus") and self.get_visible():

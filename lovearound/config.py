@@ -1,7 +1,7 @@
 import os
 import re
 
-# The server (Cloud Run behind api.lovearound.me): REST + WS /v1/stream.
+# The server (one machine behind Google's load balancer at api.lovearound.me): REST + WS /v1/stream.
 API_BASE = "https://api.lovearound.me"
 # Firebase Web API key: public, identifies the project to Firebase Auth.
 FIREBASE_API_KEY = "AIzaSyBZJfln_KXsxRxo3fvVaV1ePmiVUIn5YXY"

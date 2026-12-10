@@ -492,9 +492,10 @@ class DevicesTab(Gtk.Box):
             self.copied = False
             self.render()
 
-        def fail(_):
+        def fail(error):
             self.token_asked = False
-            self._fail(tr("Не получилось, попробуй ещё раз"))
+            known = isinstance(error, APIError) and (error.message == "no_token" or error.status == 429)
+            self._fail(str(error) if known else tr("Не получилось, попробуй ещё раз"))
             self.render()
         tasks.run(self.model.api.new_device_token, device.id, done=done, fail=fail)
 

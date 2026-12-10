@@ -96,6 +96,10 @@ class APIError(Exception):
             return tr("Не похоже на ссылку-приглашение")
         if self.status == 409 and self.message == "book_full":
             return tr("В списке уже 200 человек")
+        if self.status == 409 and self.message == "no_token":
+            return tr("Подключи заново по коду")
+        if self.status == 409 and self.message == "too_many_devices":
+            return tr("Устройств уже много, отключи лишние")
         if self.status == 409 and self.message == "too_many_close":
             return tr("Рядом уже 12 человек: сначала убери кого-нибудь.")
         return {

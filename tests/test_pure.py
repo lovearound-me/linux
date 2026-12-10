@@ -429,6 +429,11 @@ class TooManyTest(unittest.TestCase):
         self.assertEqual(str(APIError(429, "too_many", retry_after=30)), "Слишком много попыток, попробуй через минуту")
         self.assertEqual(str(APIError(429, "too_many")), "Слишком много попыток, попробуй через час")
 
+    def test_device_codes(self):
+        from lovearound.api import APIError
+        self.assertEqual(str(APIError(409, "no_token")), "Подключи заново по коду")
+        self.assertEqual(str(APIError(409, "too_many_devices")), "Устройств уже много, отключи лишние")
+
     def test_anyone_sent_at(self):
         from lovearound.api import anyone_sent_after_429
         # 600 s left of the server's hour: it went 3000 s ago.

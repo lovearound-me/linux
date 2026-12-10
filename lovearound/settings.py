@@ -21,6 +21,8 @@ DEFAULTS = {
     # "Кружки в меню": each circle with its name under it, not only on hover.
     "circleNames": False,
     "anyoneSentAt": None,
+    # This computer's device on the server: {"uid", "id"}; None until it is made.
+    "device": None,
     "lastSent": {},
     "pausedUntil": None,
     "autostartAdded": False,

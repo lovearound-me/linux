@@ -16,6 +16,7 @@ gi.require_version("Soup", "3.0")
 from gi.repository import GLib, Soup  # noqa: E402
 
 INVITE = "https://lovearound.me/i/GSSV7-A33HN"
+COMPUTERS = ("macos", "windows", "linux")
 CODES = ["QK4TR7ZPMA", "8HXNW3DCVF", "T9MBE5KWYG", "R2JHC6NXQE", "M7VDA4TPKH"]
 
 
@@ -28,6 +29,9 @@ class Fake:
         self.sockets = []
         self.next_id = 1
         self.anyone_sent = False
+        # The `device` each socket asked for ("" without one).
+        self.stream_devices = []
+        self.deleted = []
 
     def seed(self, names, close=5):
         for i, name in enumerate(names):
@@ -72,9 +76,22 @@ def handle(server, msg, path, query):
         if what == "seed":
             fake.seed(json.loads(raw)["names"], json.loads(raw).get("close", 5))
             return reply(msg, 200, {})
+        if what == "forget-device":
+            # Removed from another app.
+            gone = json.loads(raw)["id"]
+            fake.devices[:] = [d for d in fake.devices if d["id"] != gone]
+            for conn in fake.sockets:
+                if conn.get_state() == Soup.WebsocketState.OPEN:
+                    conn.close(Soup.WebsocketCloseCode.NORMAL, None)
+            return reply(msg, 200, {})
+        if what == "change-device":
+            j = json.loads(raw)
+            next(d for d in fake.devices if d["id"] == j["id"]).update(j)
+            return reply(msg, 200, {})
         if what == "state":
             return reply(msg, 200, {"contacts": fake.contacts, "events": fake.events, "patches": fake.patches,
-                                    "devices": fake.devices,
+                                    "devices": fake.devices, "stream_devices": fake.stream_devices,
+                                    "deleted": fake.deleted,
                                     "sockets": sum(c.get_state() == Soup.WebsocketState.OPEN for c in fake.sockets)})
     if not path.startswith("/v1/"):
         return reply(msg, 404, {"error": "not found"})
@@ -111,13 +128,19 @@ def handle(server, msg, path, query):
         fake.events.append(j)
         if j.get("to", {}).get("anyone"):
             if fake.anyone_sent:
-                return reply(msg, 429, {"error": "rate limited"})
+                return reply(msg, 429, {"error": "too many, try again later", "code": "too_many", "retry_after": 600})
             fake.anyone_sent = True
         return reply(msg, 202, {})
     if route == "devices":
         if method == "POST":
-            device = {"id": "d%d" % (len(fake.devices) + 1), "name": j["name"], "capabilities": j["capabilities"],
+            device = {"id": "d%d" % fake.next_id, "name": j["name"], "capabilities": j["capabilities"],
                       "last_seen_at": None}
+            fake.next_id += 1
+            if j.get("kind") in COMPUTERS:
+                # A computer signs in as its person: no token.
+                device.update(kind=j["kind"], requested_capabilities=["receive"], accept_anyone=True)
+                fake.devices.append(device)
+                return reply(msg, 201, {"device": device})
             fake.devices.append(device)
             return reply(msg, 201, {"device": device, "token": "dev_" + "x" * 40})
         return reply(msg, 200, {"devices": fake.devices})
@@ -133,6 +156,7 @@ def handle(server, msg, path, query):
             device.update(j)
             return reply(msg, 200, device)
         fake.devices.remove(device)
+        fake.deleted.append(id_)
         return reply(msg, 204)
     return reply(msg, 404, {"error": "not found"})
 
@@ -142,6 +166,15 @@ def on_request(server, msg, path, query):
         handle(server, msg, path, query)
     except Exception as error:  # noqa: BLE001
         reply(msg, 500, {"error": repr(error)})
+
+
+def on_stream(server, msg, path, query):
+    """A computer's socket names its device: one that is not a computer of the account is 400."""
+    device = dict(urllib.parse.parse_qsl(msg.get_uri().get_query() or "")).get("device")
+    if device is not None and not any(d["id"] == device and d.get("kind") in COMPUTERS for d in fake.devices):
+        msg.set_status(400, None)
+        return
+    fake.stream_devices.append(device or "")
 
 
 def on_socket(server, msg, path, conn):
@@ -179,6 +212,7 @@ def demo_devices():
 
 def make_server(port):
     server = Soup.Server()
+    server.add_early_handler("/v1/stream", on_stream)
     server.add_websocket_handler("/v1/stream", None, None, on_socket)
     server.add_handler(None, on_request)
     server.listen_local(port, Soup.ServerListenOptions.IPV4_ONLY)

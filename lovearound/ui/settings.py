@@ -135,12 +135,12 @@ def kind_name(device):
     return tr(dk.kind_info(device.kind)[2])
 
 
-def status_words(device, now=None):
+def status_words(device, now=None, own=None):
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    return dk.status_line(device, now, hhmm, lambda at: ago(at, now), tr)
+    return dk.status_line(device, now, hhmm, lambda at: ago(at, now), tr, own=own)
 
 
-def card_status(device):
+def card_status(device, own=None):
     """The line under a card's name."""
     if dk.is_telegram(device):
         return tr("Чат с ботом Love Around")
@@ -149,7 +149,7 @@ def card_status(device):
         return kind_name(device) + (" · " + tr("приложение открывали {ago}", ago=ago(seen)) if seen else "")
     if dk.is_watch(device):
         return kind_name(device) + " · " + tr("сердечки приходят уведомлением")
-    return kind_name(device) + " · " + status_words(device)[0]
+    return kind_name(device) + " · " + status_words(device, own=own)[0]
 
 
 def removal_word(device):
@@ -329,8 +329,10 @@ class DevicesTab(Gtk.Box):
         w.classes(button, "device-row")
         row = Gtk.Box(spacing=10)
         row.pack_start(kind_icon(device), False, False, 0)
-        text, mark = status_words(device)
-        status = w.label(kind_name(device) + " · " + ("● " if mark == "ok" else "") + text, "note", ellipsize=True)
+        own = device.id == self.model.own_device_id
+        text, mark = status_words(device, own=self.model.own_device_id)
+        status = w.label(kind_name(device) + " · " + ("● " if mark == "ok" and not own else "") + text, "note",
+                         ellipsize=True)
         if mark:
             w.classes(status, mark)
         words = w.vbox(2, w.label(device.name, "strong", ellipsize=True), status)
@@ -394,7 +396,8 @@ class DevicesTab(Gtk.Box):
         name.connect("focus-out-event", lambda *_: rename() and False)
 
         head = w.hbox(12, kind_icon(device, 20, 42, big=True), w.vbox(2, w.label(device.name, "title", ellipsize=True),
-                                             w.label(card_status(device), "note", wrap=True)))
+                                             w.label(card_status(device, self.model.own_device_id), "note",
+                                                     wrap=True)))
         box = w.vbox(12, self._link("‹ " + tr("Устройства"), lambda: self._open(None)), head)
         till = dk.paused_till(device, datetime.datetime.now(datetime.timezone.utc))
         if till:
@@ -420,6 +423,8 @@ class DevicesTab(Gtk.Box):
                 box.pack_start(self._link(tr("Выпустить новый токен"), self._ask_token), False, False, 0)
             box.pack_start(w.note(tr("Токен показывают один раз. Потерялся — выпусти новый: старый перестанет "
                                      "работать сразу, и новый надо будет вставить в прошивку.")), False, False, 0)
+        if dk.removal(device, own=self.model.own_device_id) is None:
+            return box
         if self.confirm:
             box.pack_start(w.hbox(8, w.button(tr("Нет"), "pill", action=lambda: self._confirm(False)),
                                   w.button(removal_word(device), "pill", "danger", action=lambda: self.remove(device))),
@@ -733,7 +738,7 @@ class SettingsWindow(Gtk.Window):
                           methods)
             text.set_valign(Gtk.Align.CENTER)
             who.pack_start(text, True, True, 0)
-            out = w.button(tr("Выйти"), "small-button", action=model.sign_out)
+            out = w.button(tr("Выйти"), "small-button", action=model.sign_out_here)
             out.set_size_request(76, -1)
             out.set_valign(Gtk.Align.CENTER)
             who.pack_end(out, False, False, 0)

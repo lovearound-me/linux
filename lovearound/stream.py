@@ -20,6 +20,12 @@ class Stream:
         self.on_signal = lambda: None
         # Take signals to anyone too; set before start() or followed by restart().
         self.anyone = True
+        # This computer's device id: the socket is the device's, and the server applies its
+        # settings (then `anyone` is not sent). None: a plain app socket.
+        self.device = None
+        # The server says the device is not this account's computer (removed elsewhere):
+        # the stream stops; the owner makes a new one and starts it again.
+        self.on_bad_device = lambda: None
         self.on_auth_lost = lambda: None
         # The address book may have changed: on every (re)connect, since events
         # could be missed while offline, and on a "sync" hint from the server.
@@ -103,7 +109,9 @@ class Stream:
 
     def _open(self, token, gen):
         url = config.API_BASE.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/v1/stream"
-        if not self.anyone:
+        if self.device:
+            url += "?" + urllib.parse.urlencode({"device": self.device})
+        elif not self.anyone:
             url += "?" + urllib.parse.urlencode({"anyone": "false"})
         msg = Soup.Message.new("GET", url)
         headers = msg.get_request_headers()
@@ -122,6 +130,11 @@ class Stream:
                 return
             if msg.get_status() == 401:
                 self.refresh_token = True
+            if msg.get_status() == 400 and self.device:
+                self.running = False
+                self._teardown()
+                self.on_bad_device()
+                return
             self._schedule_reconnect(gen)
             return
         if gen != self.generation or not self.running:

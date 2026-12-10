@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 from . import config, http
-from .i18n import tr
+from .i18n import N_, tr
 
 
 @dataclass
@@ -63,11 +63,31 @@ class Device:
                    bool(j.get("blocked")), j.get("about") or None, j.get("link"))
 
 
+def too_many_key(retry_after):
+    """A 429's words by the server's wait in seconds: a minute, a few minutes, or an hour
+    (also when the wait is not known). A Russian key for tr()."""
+    if retry_after is None or retry_after > 1200:
+        return N_("Слишком много попыток, попробуй через час")
+    if retry_after <= 90:
+        return N_("Слишком много попыток, попробуй через минуту")
+    return N_("Слишком много попыток, попробуй через несколько минут")
+
+
+def anyone_sent_after_429(now, retry_after):
+    """When the last signal to anyone went (seconds), for a 429 to one: the server says how
+    long is left of its hour. Not known: as if it went two minutes ago."""
+    if retry_after is None:
+        return now - 120
+    return now - (3600 - retry_after)
+
+
 class APIError(Exception):
-    def __init__(self, status, message=""):
+    def __init__(self, status, message="", retry_after=None):
         super().__init__("%d %s" % (status, message))
         self.status = status
         self.message = message
+        # A limit's wait in seconds (429), if the server said it.
+        self.retry_after = retry_after
 
     def __str__(self):
         if self.status == 400 and self.message == "own_code":
@@ -81,7 +101,7 @@ class APIError(Exception):
         return {
             404: tr("Не нашли"),
             409: tr("Уже есть в списке"),
-            429: tr("Слишком много попыток, попробуй через час"),
+            429: tr(too_many_key(self.retry_after)),
         }.get(self.status, tr("Сервер не ответил, попробуй ещё раз"))
 
 
@@ -123,6 +143,11 @@ class API:
         j = self._request("POST", "v1/devices", {"name": name, "kind": "custom", "capabilities": capabilities})
         return Device.from_json(j["device"]), j["token"]
 
+    def make_device(self, kind, name):
+        """This app's own device (a computer or a phone): it signs in as its person, no token."""
+        j = self._request("POST", "v1/devices", {"kind": kind, "name": name, "capabilities": ["receive"]})
+        return Device.from_json(j["device"])
+
     def delete_device(self, id_):
         self._request("DELETE", "v1/devices/" + id_)
 
@@ -146,6 +171,8 @@ class API:
                 continue
             if not 200 <= status < 300:
                 # `code` is for programs; `error` is the same in words and may change.
-                raise APIError(status, json_.get("code") or json_.get("error") or "")
+                wait = json_.get("retry_after")
+                wait = wait if isinstance(wait, (int, float)) and not isinstance(wait, bool) and wait > 0 else None
+                raise APIError(status, json_.get("code") or json_.get("error") or "", retry_after=wait)
             return json_
         raise APIError(401, "unauthorized")

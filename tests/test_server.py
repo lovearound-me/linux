@@ -197,6 +197,54 @@ class ServerTest(unittest.TestCase):
             self.assertTrue(until(lambda: len(done) == 4))
             m.stream.stop()
 
+    def test_this_computer_is_a_device(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(os.path.join(tmp, "settings.json"))
+            settings["receiveHere"] = False
+            m = AppModel(Auth(MemoryStore(Session("uid", "me@example.com", "refresh-1"))), settings)
+            m.overlay = FakeOverlay()
+            m.start()
+            # The first load makes the device, and the socket opens again as the device's.
+            self.assertTrue(until(lambda: m.online and settings["device"]))
+            mine = settings["device"]
+            self.assertEqual(mine["uid"], "uid")
+            device = next(d for d in self.state()["devices"] if d["id"] == mine["id"])
+            self.assertEqual((device["kind"], device["capabilities"]), ("linux", []), device)
+            self.assertTrue(until(lambda: self.state()["stream_devices"][-1] == mine["id"] and m.online))
+            # The switches change the device.
+            m.set("acceptAnyone", False)
+            self.assertTrue(until(lambda: {"id": mine["id"], "accept_anyone": False} in self.state()["patches"]))
+            # Another app switched it on: this one shows it at the next load.
+            urllib.request.urlopen(urllib.request.Request(self.base + "/test/change-device",
+                                                          data=json.dumps({"id": mine["id"], "capabilities": ["receive"]}).encode())).close()
+            m.reload()
+            self.assertTrue(until(lambda: m.get("receiveHere")))
+            # Removed from another app: made again at the next connect.
+            urllib.request.urlopen(urllib.request.Request(self.base + "/test/forget-device",
+                                                          data=json.dumps({"id": mine["id"]}).encode())).close()
+            self.assertTrue(until(lambda: settings["device"] and settings["device"]["id"] != mine["id"] and m.online, timeout=10))
+            again = settings["device"]["id"]
+            self.assertTrue(until(lambda: self.state()["stream_devices"][-1] == again))
+            # Signing out here takes it away.
+            m.sign_out_here()
+            self.assertTrue(until(lambda: again in self.state()["deleted"]))
+            self.assertTrue(until(lambda: not m.signed_in))
+            self.assertIsNone(settings["device"])
+
+    def test_a_refused_signal_to_anyone_counts_down_exactly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(os.path.join(tmp, "settings.json"))
+            m = AppModel(Auth(MemoryStore(Session("uid", "me@example.com", "refresh-1"))), settings)
+            m.overlay = FakeOverlay()
+            m.signed_in = True
+            m.send_to_anyone()
+            self.assertTrue(until(lambda: settings["anyoneSentAt"] is not None))
+            settings["anyoneSentAt"] = None
+            m.send_to_anyone()
+            self.assertTrue(until(lambda: settings["anyoneSentAt"] is not None))
+            # The fake server says 600 s are left of its hour.
+            self.assertAlmostEqual(m.anyone_wait(), 10, delta=1)
+
     def test_api_errors(self):
         from lovearound.api import API
         api = API(Auth(MemoryStore(Session("uid", "me@example.com", "refresh-1"))))

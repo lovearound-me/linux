@@ -9,11 +9,16 @@ from gi.repository import GLib, GObject
 
 from . import config, palette, tasks
 from .i18n import tr, trn
-from .api import API, APIError
+from .api import API, APIError, anyone_sent_after_429
 from .auth import Auth, AuthError, SecretStore
 from .http import Unreachable
 from .settings import Settings
 from .stream import Stream
+
+# This app's kind of device on the server.
+KIND = "linux"
+# The two switches that live on the server once this computer is a device.
+DEVICE_SWITCHES = ("receiveHere", "acceptAnyone")
 
 # pausedUntil for "Пока не сниму".
 FOREVER = 253402300799.0
@@ -137,6 +142,9 @@ class AppModel(GObject.Object):
         self._sent_reset = None
         self._going_offline = None
         self._reorder_save = None
+        # Making this computer's device now; no room for one (409) until the next launch.
+        self._making_device = False
+        self.no_room_for_device = False
 
         self.stream.anyone = self.takes_anyone
         self.stream.on_signal = self.receive
@@ -144,6 +152,7 @@ class AppModel(GObject.Object):
         self.stream.on_online = self._connection_changed
         # Not halfway through saving a new order: that would show it half-applied.
         self.stream.on_sync = lambda: self.serial.after(self.reload)
+        self.stream.on_bad_device = self._device_gone
 
         # A pause ends by itself.
         GLib.timeout_add_seconds(30, self._pause_tick)
@@ -159,14 +168,120 @@ class AppModel(GObject.Object):
     def set(self, key, value):
         if self.settings[key] == value:
             return
+        before = self.settings[key]
         self.settings[key] = value
-        if key in ("acceptAnyone", "receiveHere") and self.stream.anyone != self.takes_anyone:
+        if key in DEVICE_SWITCHES and self.stream.device:
+            self._change_own_device(key, value, before)
+        elif key in DEVICE_SWITCHES and self.stream.anyone != self.takes_anyone:
             self.stream.anyone = self.takes_anyone
             self.stream.restart()
         if key == "receiveHere":
             # Not receiving here dims the heart, like a pause.
             self.emit("icon-changed")
         self.changed()
+
+    def _change_own_device(self, key, value, before):
+        """The switch is the device's: the server applies it (and reconnects the socket)."""
+        id_ = self.stream.device
+        change = {"capabilities": ["receive"] if value else []} if key == "receiveHere" else {"accept_anyone": value}
+
+        def fail(error):
+            if isinstance(error, AuthError) and error.ends_session:
+                return self.sign_out()
+            if self.settings[key] == value:
+                self._set_quietly(key, before)
+            self.problem = str(error) if isinstance(error, APIError) and error.status == 429 else tr("Не получилось сохранить")
+            self.changed()
+
+        tasks.run(self.api.change_device, id_, change, fail=fail)
+
+    def _set_quietly(self, key, value):
+        """A switch's value as the server has it: shown, not sent back."""
+        if self.settings[key] == value:
+            return
+        self.settings[key] = value
+        if key == "receiveHere":
+            self.emit("icon-changed")
+        self.changed()
+
+    @property
+    def own_device_id(self):
+        """This computer's device on the server, for the account signed in; None if not made."""
+        mine = self.settings["device"]
+        if isinstance(mine, dict) and mine.get("uid") == self.my_uid and mine.get("id"):
+            return mine["id"]
+        return None
+
+    def _make_device(self, then=None):
+        """Makes this computer's device and carries the local switches over to it once; then
+        the socket becomes the device's. `then`: called after, made or not (only for a stream
+        that is not running)."""
+        if self._making_device:
+            return  # the one being made starts the stream when it is done
+        if self.no_room_for_device:
+            if then:
+                then()
+            return
+        self._making_device = True
+        uid, receive, anyone = self.my_uid, self.settings["receiveHere"], self.settings["acceptAnyone"]
+        name = GLib.get_host_name() or "Linux"
+
+        def make():
+            device = self.api.make_device(KIND, name[:64])
+            change = {}
+            if not receive:
+                change["capabilities"] = []
+            if not anyone:
+                change["accept_anyone"] = False
+            if change:
+                try:
+                    device = self.api.change_device(device.id, change)
+                except Exception:  # noqa: BLE001 — made all the same; the switch shows the server's
+                    pass
+            return device
+
+        def done(device):
+            self._making_device = False
+            if not self.signed_in or self.my_uid != uid:
+                return
+            self.settings["device"] = {"uid": uid, "id": device.id}
+            self.stream.device = device.id
+            if then:
+                then()
+            elif self.stream.running:
+                self.stream.restart()
+            else:
+                self.stream.start()
+            self.changed()
+
+        def fail(error):
+            self._making_device = False
+            if isinstance(error, AuthError) and error.ends_session:
+                return self.sign_out()
+            if isinstance(error, APIError) and error.status == 409:
+                self.no_room_for_device = True
+            if then:
+                then()
+            elif self.signed_in and not self.stream.running:
+                self.stream.start()  # stopped by a refused device meanwhile: a plain socket
+
+        tasks.run(make, done=done, fail=fail)
+
+    def _device_gone(self):
+        """The socket's device is no computer of this account (removed from another app):
+        made again; a plain socket meanwhile, if that fails."""
+        self.stream.device = None
+        if self.settings["device"] and self.settings["device"].get("uid") == self.my_uid:
+            self.settings["device"] = None
+        if self.signed_in:
+            self._make_device(then=self.stream.start)
+
+    def _mirror_own(self, devices):
+        """The server is right about the two switches: another app may have changed them."""
+        mine = next((d for d in devices if d.id == self.stream.device), None) if self.stream.device else None
+        if mine is not None:
+            self._set_quietly("receiveHere", "receive" in mine.capabilities)
+            self._set_quietly("acceptAnyone", bool(mine.accept_anyone))
 
     @property
     def takes_anyone(self):
@@ -186,19 +301,30 @@ class AppModel(GObject.Object):
         self.signed_in = True
         self.email = session.email
         self.my_uid = session.uid
-        # The stream reloads the contacts once it is connected.
+        # The stream reloads the contacts once it is connected; with no device yet the first
+        # load makes one, and the socket becomes the device's.
+        self.stream.device = self.own_device_id
         self.stream.start()
         self._connection_changed(self.online)
         self.changed()
 
     def reload(self):
         def fetch():
-            return self.api.me(), self.api.contacts()
+            me, contacts = self.api.me(), self.api.contacts()
+            try:
+                devices = self.api.devices() if self.stream.device else None
+            except (APIError, Unreachable):
+                devices = None
+            return me, contacts, devices
 
         def done(result):
-            me, contacts = result
+            me, contacts, devices = result
             if not self.signed_in:
                 return
+            if devices is not None:
+                self._mirror_own(devices)
+            elif not self.stream.device:
+                self._make_device()
             self.my_uid = me.get("uid") or self.my_uid
             # The calls refreshed the ID token, which says how the account signed in.
             self.provider = self.auth.provider
@@ -292,9 +418,8 @@ class AppModel(GObject.Object):
                 self.sign_out()
                 self.problem = tr("Нужно войти заново")
             elif isinstance(error, APIError) and error.status == 429:
-                # Sent from another device this hour, at a time not known
-                # here: wait a whole hour from now, a little longer than it has to.
-                self.settings["anyoneSentAt"] = time.time() - 120
+                # Sent from another device this hour: the server says how long is left.
+                self.settings["anyoneSentAt"] = anyone_sent_after_429(time.time(), error.retry_after)
                 self.problem = None
             else:
                 self.problem = tr("Не улетело, проверь интернет")
@@ -617,8 +742,24 @@ class AppModel(GObject.Object):
             self.route = "main"
         self.changed()
 
+    def sign_out_here(self):
+        """«Выйти»: this computer's device goes too (best effort), then the session."""
+        own = self.own_device_id
+
+        def gone(_=None):
+            if self.settings["device"] and self.settings["device"].get("id") == own:
+                self.settings["device"] = None
+            self.sign_out()
+
+        if own is None:
+            return self.sign_out()
+        self.stream.stop()
+        tasks.run(self.api.delete_device, own, done=gone, fail=gone)
+
     def sign_out(self):
         self.stream.stop()
+        self.stream.device = None
+        self.no_room_for_device = False
         self.auth.sign_out()
         if self._going_offline:
             GLib.source_remove(self._going_offline)
@@ -638,6 +779,7 @@ class AppModel(GObject.Object):
     def delete_account(self, done, fail):
         def deleted(_):
             self.settings["lastSent"] = {}
+            self.settings["device"] = None
             self.sign_out()
             done(None)
         tasks.run(self.api.delete_me, done=deleted, fail=fail)

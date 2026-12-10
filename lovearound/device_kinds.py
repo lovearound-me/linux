@@ -62,9 +62,11 @@ def _does(d):
     return N_("принимает") if receives else N_("отправляет") if sends else N_("не принимает")
 
 
-def status_line(d, now, hhmm, ago, tr=lambda key, **args: key.format(**args)):
+def status_line(d, now, hhmm, ago, tr=lambda key, **args: key.format(**args), own=None):
     """What follows «<kind name> · »: (text, None | "danger" | "ok"). `tr` is the app's
-    translation; the default leaves the Russian."""
+    translation; the default leaves the Russian. `own`: the id of the device this app is."""
+    if own is not None and d.id == own:
+        return tr(N_("это устройство")), "ok"
     key, args, mark = _status(d, now, hhmm, ago)
     return tr(key, **args), mark
 
@@ -106,8 +108,11 @@ def sections(d):
     return out
 
 
-def removal(d):
-    """"hide" (it comes back by itself), "unlink" (Telegram) or "disconnect"."""
+def removal(d, own=None):
+    """"hide" (it comes back by itself), "unlink" (Telegram), "disconnect", or None for the
+    device this app is (`own`): it would come back at its next connect."""
+    if own is not None and d.id == own:
+        return None
     if is_telegram(d):
         return "unlink"
     return "hide" if kind_info(d.kind)[0] == "apps" else "disconnect"

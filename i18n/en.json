@@ -207,6 +207,8 @@
   "Скопировать ссылку": "Copy link",
   "Скопировать токен": "Copy the token",
   "Скопирует ссылку с приглашением, чтобы вставить в чат": "Copies your invite link to paste into a chat",
+  "Слишком много попыток, попробуй через минуту": "Too many attempts, try again in a minute",
+  "Слишком много попыток, попробуй через несколько минут": "Too many attempts, try again in a few minutes",
   "Слишком много попыток, попробуй через час": "Too many attempts, try again in an hour",
   "Слишком много попыток, попробуй чуть позже": "Too many attempts, try again a bit later",
   "Смайликов за раз": "Emoji at a time",
@@ -282,5 +284,6 @@
   "сердечки приходят уведомлением": "hearts arrive as notifications",
   "только свет": "glow only",
   "только что": "just now",
-  "через телефон": "through the phone"
+  "через телефон": "through the phone",
+  "это устройство": "this device"
 }

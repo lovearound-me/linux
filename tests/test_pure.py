@@ -365,6 +365,16 @@ class DeviceKindsTest(unittest.TestCase):
         self.assertEqual(k.kind_info("fridge"), ("things", "chip", "Устройство"))
         self.assertEqual(k.kind_info(None), ("things", "chip", "Устройство"))
 
+    def test_this_device(self):
+        from lovearound import device_kinds as k
+        mine = self.device("linux", online=True)
+        self.assertEqual(k.status_line(mine, self.NOW, hhmm=str, ago=str, own="x"), ("это устройство", "ok"))
+        self.assertEqual(k.status_line(mine, self.NOW, hhmm=str, ago=str, own="y"), ("в сети", "ok"))
+        # Its own card has no removal: it would come back at the next connect.
+        self.assertIsNone(k.removal(mine, own="x"))
+        self.assertEqual(k.removal(mine, own="y"), "hide")
+        self.assertEqual(k.removal(mine), "hide")
+
     def test_phone_pause(self):
         self.assertEqual(self.status(self.device("ios", paused_until="2026-12-10T18:00:00Z")), ("на паузе до 18:00", None))
         self.assertEqual(self.status(self.device("ios", paused_until="2026-12-10T08:00:00Z")), ("принимает", None))
@@ -400,3 +410,27 @@ class DeviceKindsTest(unittest.TestCase):
         lamp, board, mac = self.device("lamp"), self.device("custom"), self.device("macos")
         self.assertEqual(k.groups([lamp, board]), [("things", [lamp, board])])
         self.assertEqual(k.groups([lamp, mac]), [("apps", [mac]), ("things", [lamp])])
+
+
+class TooManyTest(unittest.TestCase):
+    """A 429 says when to try again by the server's retry_after (seconds)."""
+
+    def test_words(self):
+        from lovearound.api import too_many_key
+        self.assertEqual(too_many_key(1), "Слишком много попыток, попробуй через минуту")
+        self.assertEqual(too_many_key(90), "Слишком много попыток, попробуй через минуту")
+        self.assertEqual(too_many_key(91), "Слишком много попыток, попробуй через несколько минут")
+        self.assertEqual(too_many_key(1200), "Слишком много попыток, попробуй через несколько минут")
+        self.assertEqual(too_many_key(1201), "Слишком много попыток, попробуй через час")
+        self.assertEqual(too_many_key(None), "Слишком много попыток, попробуй через час")
+
+    def test_error_text(self):
+        from lovearound.api import APIError
+        self.assertEqual(str(APIError(429, "too_many", retry_after=30)), "Слишком много попыток, попробуй через минуту")
+        self.assertEqual(str(APIError(429, "too_many")), "Слишком много попыток, попробуй через час")
+
+    def test_anyone_sent_at(self):
+        from lovearound.api import anyone_sent_after_429
+        # 600 s left of the server's hour: it went 3000 s ago.
+        self.assertEqual(anyone_sent_after_429(10000.0, 600), 7000.0)
+        self.assertEqual(anyone_sent_after_429(10000.0, None), 9880.0)

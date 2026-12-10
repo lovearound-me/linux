@@ -125,7 +125,9 @@ class ServerTest(unittest.TestCase):
             m = AppModel(Auth(MemoryStore(Session("uid", "me@example.com", "refresh-1"))), settings)
             m.overlay = FakeOverlay()
             m.start()
-            self.assertTrue(until(lambda: m.online and m.contacts))
+            # Online on the socket of this computer's device, made at the first load.
+            self.assertTrue(until(lambda: m.online and m.contacts and settings["device"]
+                                  and self.state()["stream_devices"][-1] == settings["device"]["id"]))
             self.assertEqual(m.invite_url, "https://lovearound.me/i/GSSV7-A33HN")
             # Each contact's own link comes along, for passing them on; old ones have none.
             self.assertEqual(m.contacts[0].invite_url, "https://lovearound.me/i/QK4TR-7ZPMA")
@@ -209,7 +211,11 @@ class ServerTest(unittest.TestCase):
             mine = settings["device"]
             self.assertEqual(mine["uid"], "uid")
             device = next(d for d in self.state()["devices"] if d["id"] == mine["id"])
-            self.assertEqual((device["kind"], device["capabilities"]), ("linux", []), device)
+            self.assertEqual((device["kind"], device["capabilities"], device["accept_anyone"]), ("linux", [], True), device)
+            # The first load after does not take the unset «от кого угодно» for an off one.
+            m.reload()
+            until(lambda: False, timeout=0.5)
+            self.assertTrue(m.get("acceptAnyone"))
             self.assertTrue(until(lambda: self.state()["stream_devices"][-1] == mine["id"] and m.online))
             # The switches change the device.
             m.set("acceptAnyone", False)

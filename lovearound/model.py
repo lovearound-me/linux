@@ -228,11 +228,11 @@ class AppModel(GObject.Object):
 
         def make():
             device = self.api.make_device(KIND, name[:64])
-            change = {}
+            # Always «от кого угодно»: unset, the list would say false and the next load
+            # would switch it off here.
+            change = {"accept_anyone": anyone}
             if not receive:
                 change["capabilities"] = []
-            if not anyone:
-                change["accept_anyone"] = False
             if change:
                 try:
                     device = self.api.change_device(device.id, change)

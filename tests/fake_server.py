@@ -138,7 +138,8 @@ def handle(server, msg, path, query):
             fake.next_id += 1
             if j.get("kind") in COMPUTERS:
                 # A computer signs in as its person: no token.
-                device.update(kind=j["kind"], requested_capabilities=["receive"], accept_anyone=True)
+                # Like the server: «от кого угодно» is not set yet, and the list says false.
+                device.update(kind=j["kind"], requested_capabilities=["receive"], accept_anyone=False)
                 fake.devices.append(device)
                 return reply(msg, 201, {"device": device})
             fake.devices.append(device)

@@ -49,13 +49,13 @@ class APIError(Exception):
         self.message = message
 
     def __str__(self):
-        if self.status == 400 and self.message == "that is your own invite":
+        if self.status == 400 and self.message == "own_code":
             return tr("Это твоя собственная ссылка")
-        if self.status == 400 and self.message == "not an invite code":
+        if self.status == 400 and self.message == "code":
             return tr("Не похоже на ссылку-приглашение")
-        if self.status == 400 and self.message == "too many contacts":
+        if self.status == 409 and self.message == "book_full":
             return tr("В списке уже 200 человек")
-        if self.status == 409 and self.message == "too many close":
+        if self.status == 409 and self.message == "too_many_close":
             return tr("Рядом уже 12 человек: сначала убери кого-нибудь.")
         return {
             404: tr("Не нашли"),
@@ -116,6 +116,7 @@ class API:
             if status == 401 and attempt == 0:
                 continue
             if not 200 <= status < 300:
-                raise APIError(status, json_.get("error") or "")
+                # `code` is for programs; `error` is the same in words and may change.
+                raise APIError(status, json_.get("code") or json_.get("error") or "")
             return json_
         raise APIError(401, "unauthorized")

@@ -471,7 +471,7 @@ class AppModel(GObject.Object):
         self.changed()
 
         def fail(error):
-            full = isinstance(error, APIError) and error.status == 409 and error.message == "too many close"
+            full = isinstance(error, APIError) and error.status == 409 and error.message == "too_many_close"
             self._save_failed(str(error) if full else tr("Не получилось сохранить"))(error)
         self.serial.submit(self.api.update_contact, contact.id, None, None, close, fail=fail)
 

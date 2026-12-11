@@ -116,6 +116,9 @@ The window hides on Escape and on losing focus, like a menu.
 
 | Path | Contains |
 |---|---|
+| `lovearound/app.py`, `lovearound/application.py` | the start (log, crash handler, `--crashed`), then the `Gtk.Application` |
+| `lovearound/log.py`, `lovearound/crash.py`, `lovearound/report.py` | the log and its rotation, the crash handler and loop guard, the report for support (no gi in any of them) |
+| `lovearound/ui/support.py`, `lovearound/ui/crashwindow.py` | the report as a file on the clipboard, the bot, the folder; «Сообщить о проблеме», the sign-in failure block, the Settings footer; the crash window |
 | `lovearound/config.py` | API base URL, Firebase web API key, site URL, scheme, version; `LOVEAROUND_API` / `_TOKEN` point it at a fake server |
 | `lovearound/auth.py`, `lovearound/signinbox.py` | Firebase Auth over REST: email+password (sign-up for a new address), reset, refresh, Google via the site (the session sealed to a one-time key); the session in the Secret Service |
 | `lovearound/api.py` | `/v1` client; retries once on 401 with a fresh token |
@@ -132,6 +135,56 @@ The window hides on Escape and on losing focus, like a menu.
 | `tools/get.sh` | the one-line install of the latest release, and the updater of a user install |
 | `install.sh` | where the app's installed files go, for a `--user` install or a package's staging tree; `build.sh` packs its `/usr` tree into the `.deb` with the doc and APT files |
 | `tests/` | unit tests, `fake_server.py` (Firebase token refresh + the server on localhost) |
+
+## Logs, crashes and the report for support
+
+- **The log** is `$XDG_STATE_HOME/lovearound/log.txt` (`~/.local/state/lovearound/`
+  by default). The app rotates it: past 512 KB it becomes `log.1.txt` (one
+  older file, so about 1 MB), and at start a log file untouched for 14 days is
+  deleted (and that is logged). A line is `2026-12-11 14:03:22.517 +0100 [pid]
+  thread/area: message`, written and flushed line by line. Before this the app
+  had no log, only a few lines on stderr (the journal, for an autostarted
+  app), so there was nothing to migrate; run from a terminal it still echoes
+  every line to stderr.
+- **What is logged:** start (version, OS, arguments with their links
+  shortened) and every exit with its reason, autostart, sign-in steps,
+  sign-out, token refresh failures, every API call (method, path, status,
+  error code, duration), the stream (connect, disconnect and why, the delay),
+  signals sent and received (shown, or why not), the book and devices by id,
+  pause, every setting (free text as its length), updates, the tray, windows,
+  links, the clipboard invite, the keyring, errors. **Never** tokens,
+  Authorization headers, bodies, invite codes past 3 characters, contact or
+  device names. Email and uid are logged: support needs them, and the report
+  says so.
+- **Crashes** (`crash.py`): an uncaught exception while the app starts, or one
+  out of the main loop, is fatal: logged with its traceback, then
+  `lovearound --crashed` starts detached (no single instance, no tray, no
+  network: only the crash window) and the app exits. Once the app is up, an
+  exception in a GLib/GTK callback (PyGObject hands those to `sys.excepthook`
+  and goes on) or in a thread is logged in full and nothing pops up; the same
+  one again within a minute is counted. `faulthandler` writes native crashes
+  into the log; `running.json` beside it tells the next start that the last
+  run ended without an exit, and if the log shows a `Fatal Python error` it
+  shows the crash window "…в прошлый раз". 3 crashes in 10 minutes: no
+  «Запустить снова», and a start at login (`--background`) does nothing. With
+  no GTK at all, `zenity`, `kdialog` or `notify-send` says where the log is.
+- **The report** is one file, `~/.cache/lovearound/LoveAround-YYYY-MM-DD-HHMM.txt`
+  (version, OS, architecture, desktop, locale, local time with the offset,
+  the account, the user's words, then `log.1.txt` and `log.txt`); reports over
+  a day old are deleted at start. «Скопировать отчёт» puts it on the clipboard
+  **as a file** (`text/uri-list` and `x-special/gnome-copied-files`, served by
+  a selection owner the app keeps: PyGObject has no
+  `gtk_clipboard_set_with_data`), so Ctrl+V in Telegram attaches it.
+  «Написать в поддержку» copies it and opens https://t.me/LoveAroundHelpBot.
+  Wayland gives the clipboard only to the focused app, so the tray's
+  «Скопировать отчёт для поддержки» opens the popup and copies from there.
+  «Открыть папку» asks `org.freedesktop.FileManager1.ShowItems`, else opens
+  the folder. A crash window closed while its report is still on the
+  clipboard keeps the process (windowless) until something else is copied,
+  15 minutes at most, so the paste still works.
+- **Where:** the tray menu («Сообщить о проблеме…», «Скопировать отчёт для
+  поддержки», «Открыть папку с логом»), the bottom line of Settings, the
+  sign-in screen when a sign-in failed, the crash window.
 
 ## Sign-in
 
@@ -276,4 +329,8 @@ tests; everything below needs a real machine:
   sleep/wake.
 - Google sign-in through a real browser and `lovearound://` from Firefox/Chrome.
 - Screen-sharing detection on GNOME with a real portal session.
+- The report pasted as a file into Telegram Desktop (and a mail client) on
+  GNOME Wayland, GNOME X11 and KDE; the clipboard set from the popup on
+  Wayland; «Открыть папку» in Files and Dolphin (checked on Xvfb with xclip:
+  the targets and the data are right).
 - An upgrade by apt over a running app.

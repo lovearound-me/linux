@@ -11,7 +11,7 @@ import time
 
 from gi.repository import Gio, GLib
 
-from . import icons
+from . import icons, log
 from .i18n import tr
 
 WATCHER = "org.kde.StatusNotifierWatcher"
@@ -191,6 +191,10 @@ def menu_items(model, actions, update=None):
         items.append(Item("update", tr("Обновляю…"), enabled=False, icon=icons.update_png()))
     else:
         items.append(Item("updates", tr("Проверить обновления…"), actions["updates"]))
+    items.append(Item("report", tr("Сообщить о проблеме…"), actions["report"]))
+    items.append(Item("copy-report", tr("Скопировать отчёт для поддержки"), actions["copy-report"]))
+    items.append(Item("log-folder", tr("Открыть папку с логом"), actions["log-folder"]))
+    items.append(Item("sep-quit", separator=True))
     items.append(Item("quit", tr("Закрыть приложение"), actions["quit"]))
     return items
 
@@ -239,6 +243,7 @@ class Tray:
     # ---- registration --------------------------------------------------------
 
     def _watcher_appeared(self, connection, name, owner):
+        log.info("tray", "StatusNotifierWatcher is there (%s): registering" % (owner or "again"))
         self.watcher_seen = True
         connection.call(WATCHER, "/StatusNotifierWatcher", WATCHER, "RegisterStatusNotifierItem",
                         GLib.Variant("(s)", (self.name,)), None, Gio.DBusCallFlags.NONE, 5000, None,
@@ -248,7 +253,9 @@ class Tray:
         try:
             connection.call_finish(result)
             self.registered = True
-        except GLib.Error:
+            log.info("tray", "registered as %s" % self.name)
+        except GLib.Error as error:
+            log.warning("tray", "registration refused: %s" % error.message)
             self.registered = False
         self.on_watcher(self.registered)
 
@@ -258,10 +265,12 @@ class Tray:
         service = params.unpack()[0]
         ours = (self.name, connection.get_unique_name())
         if self.registered and service.split("/")[0].split("@")[0] in ours:
+            log.warning("tray", "the watcher dropped our item while we're here: registering again")
             self.registered = False
             GLib.timeout_add_seconds(1, lambda: self._watcher_appeared(connection, WATCHER, None) and False)
 
     def _watcher_vanished(self, connection, name):
+        log.info("tray", "no StatusNotifierWatcher: no heart in the panel")
         self.registered = False
         self.on_watcher(False)
 
@@ -304,6 +313,7 @@ class Tray:
     def _sni_call(self, connection, sender, path, iface, method, params, invocation):
         if method in ("Activate", "SecondaryActivate", "ContextMenu"):
             x, y = params.unpack()
+            log.info("tray", "%s at %d, %d" % (method, x, y))
             self.actions["toggle"](x, y)
         invocation.return_value(None)
 
@@ -311,8 +321,8 @@ class Tray:
         if self.connection is not None:
             try:
                 self.connection.emit_signal(None, path, iface, signal, params)
-            except GLib.Error:
-                pass
+            except GLib.Error as error:
+                log.warning("tray", "%s: %s" % (signal, error.message))
 
     def update_icon(self):
         self.pixmaps = None
@@ -428,6 +438,8 @@ class Tray:
     def _clicked(self, item_id):
         item = self.items.get(item_id)
         if item is not None and item.action is not None and item.enabled:
+            # The key, never the label: a contact's is their name.
+            log.info("tray", "menu: %s" % item.key)
             # After the menu has closed, so a window it opens gets the focus.
             GLib.idle_add(lambda: item.action() and False)
 

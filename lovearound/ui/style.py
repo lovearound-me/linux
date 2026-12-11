@@ -2,7 +2,7 @@
 following the desktop's light or dark style (the portal's color-scheme)."""
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from .. import palette
+from .. import log, palette
 
 BASE = """
 .la, .la.background { background-color: @paper; color: @ink; }
@@ -107,6 +107,12 @@ BASE = """
 .la .card.blocked { background-color: alpha(@danger, 0.1); }
 .la .note.ok { color: @ok; }
 .la .note.danger { color: @danger; }
+.la label link, .la label link:visited { color: @link; }
+.la .textbox { background-color: @input; border: 1px solid @hairline; border-radius: 8px; }
+.la .textbox textview, .la .textbox text { background-color: transparent; color: @ink; }
+.la .toast { background-color: @ink; border-radius: 10px; padding: 8px 12px; }
+.la .toast label { color: @paper; font-size: 12.5px; }
+.la expander title label { color: @muted; font-size: 12px; font-weight: 600; }
 """
 
 
@@ -147,6 +153,7 @@ class Theme:
             self.dark = _unwrap(value.unpack()[0]) == 1
         except GLib.Error:
             self.dark = self._theme_dark()
+        log.info("theme", "dark" if self.dark else "light")
         self.apply()
 
     @staticmethod
@@ -161,6 +168,7 @@ class Theme:
         namespace, key, value = params.unpack()
         if namespace == "org.freedesktop.appearance" and key == "color-scheme":
             self.dark = _unwrap(value) == 1
+            log.info("theme", "the desktop went %s" % ("dark" if self.dark else "light"))
             self.apply()
 
     def apply(self):

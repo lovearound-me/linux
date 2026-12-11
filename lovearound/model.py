@@ -7,7 +7,7 @@ import urllib.parse
 
 from gi.repository import GLib, GObject
 
-from . import config, palette, tasks
+from . import config, log, palette, tasks
 from .i18n import tr, trn
 from .api import API, APIError, anyone_sent_after_429
 from .auth import Auth, AuthError, SecretStore
@@ -126,6 +126,10 @@ class AppModel(GObject.Object):
         # The contact that was just sent a signal, for "Улетело ♥".
         self.sent = None
         self.problem = None
+        # The problem is a sign-in that failed: the sign-in screen shows it as a block with a way to tell us.
+        self.sign_in_failed = False
+        # Set by the app: ui.support.Reports, for that block.
+        self.reports = None
         self.waiting_for_browser = False
         self.online = False
         # No connection for a while (or none since launch): the menu says signals
@@ -148,7 +152,7 @@ class AppModel(GObject.Object):
 
         self.stream.anyone = self.takes_anyone
         self.stream.on_signal = self.receive
-        self.stream.on_auth_lost = self.sign_out
+        self.stream.on_auth_lost = self._session_lost
         self.stream.on_online = self._connection_changed
         # Not halfway through saving a new order: that would show it half-applied.
         self.stream.on_sync = lambda: self.serial.after(self.reload)
@@ -165,9 +169,17 @@ class AppModel(GObject.Object):
     def get(self, key):
         return self.settings[key]
 
+    @staticmethod
+    def _shown(key, value):
+        """A setting's value for the log: free text only as its length."""
+        if isinstance(value, str) and key != "language":
+            return log.length(value)
+        return repr(value)
+
     def set(self, key, value):
         if self.settings[key] == value:
             return
+        log.info("settings", "%s = %s" % (key, self._shown(key, value)))
         before = self.settings[key]
         self.settings[key] = value
         if key in DEVICE_SWITCHES and self.stream.device:
@@ -186,8 +198,9 @@ class AppModel(GObject.Object):
         change = {"capabilities": ["receive"] if value else []} if key == "receiveHere" else {"accept_anyone": value}
 
         def fail(error):
+            log.warning("device", "own device %s: %s not saved: %s" % (id_, key, error))
             if isinstance(error, AuthError) and error.ends_session:
-                return self.sign_out()
+                return self._session_lost(error)
             if self.settings[key] == value:
                 self._set_quietly(key, before)
             self.problem = str(error) if isinstance(error, APIError) and error.status == 429 else tr("Не получилось сохранить")
@@ -199,6 +212,7 @@ class AppModel(GObject.Object):
         """A switch's value as the server has it: shown, not sent back."""
         if self.settings[key] == value:
             return
+        log.info("settings", "%s = %s, as the server has it" % (key, self._shown(key, value)))
         self.settings[key] = value
         if key == "receiveHere":
             self.emit("icon-changed")
@@ -223,6 +237,7 @@ class AppModel(GObject.Object):
                 then()
             return
         self._making_device = True
+        log.info("device", "making this computer's device")
         uid, receive, anyone = self.my_uid, self.settings["receiveHere"], self.settings["acceptAnyone"]
         name = GLib.get_host_name() or "Linux"
 
@@ -244,6 +259,7 @@ class AppModel(GObject.Object):
             self._making_device = False
             if not self.signed_in or self.my_uid != uid:
                 return
+            log.info("device", "this computer is device %s" % device.id)
             self.settings["device"] = {"uid": uid, "id": device.id}
             self.stream.device = device.id
             if then:
@@ -256,8 +272,9 @@ class AppModel(GObject.Object):
 
         def fail(error):
             self._making_device = False
+            log.warning("device", "this computer's device not made: %s" % error)
             if isinstance(error, AuthError) and error.ends_session:
-                return self.sign_out()
+                return self._session_lost(error)
             if isinstance(error, APIError) and error.status == 409:
                 self.no_room_for_device = True
             if then:
@@ -270,6 +287,7 @@ class AppModel(GObject.Object):
     def _device_gone(self):
         """The socket's device is no computer of this account (removed from another app):
         made again; a plain socket meanwhile, if that fails."""
+        log.info("device", "device %s is gone from the account: making a new one" % self.stream.device)
         self.stream.device = None
         if self.settings["device"] and self.settings["device"].get("uid") == self.my_uid:
             self.settings["device"] = None
@@ -301,6 +319,8 @@ class AppModel(GObject.Object):
         self.signed_in = True
         self.email = session.email
         self.my_uid = session.uid
+        log.info("auth", "signed in as %s, uid %s; device %s" % (session.email or "no email", session.uid,
+                                                                self.own_device_id or "not made yet"))
         # The stream reloads the contacts once it is connected; with no device yet the first
         # load makes one, and the socket becomes the device's.
         self.stream.device = self.own_device_id
@@ -326,6 +346,7 @@ class AppModel(GObject.Object):
             elif not self.stream.device:
                 self._make_device()
             self.my_uid = me.get("uid") or self.my_uid
+            log.info("book", "loaded: %d contacts, %d close" % (len(contacts), sum(1 for c in contacts if c.close)))
             # The calls refreshed the ID token, which says how the account signed in.
             self.provider = self.auth.provider
             self.invite_url = me.get("invite_url") or self.invite_url
@@ -334,8 +355,9 @@ class AppModel(GObject.Object):
             self.changed()
 
         def fail(error):
+            log.warning("book", "not loaded: %s" % error)
             if isinstance(error, AuthError) and error.ends_session:
-                self.sign_out()
+                self._session_lost(error)
             elif self.signed_in:
                 self.problem = tr("Нет связи с сервером. Попробуем ещё раз чуть позже.")
                 self.changed()
@@ -353,6 +375,7 @@ class AppModel(GObject.Object):
         else:
             def gone():
                 self._going_offline = None
+                log.info("stream", "offline for 5 s: the menu says so")
                 self.online = False
                 self.offline = True
                 self.changed()
@@ -362,6 +385,7 @@ class AppModel(GObject.Object):
     # ---- signals ----------------------------------------------------------------
 
     def send(self, contact):
+        log.info("signal", "sending to contact %s" % contact.id)
         self.sent = contact.id
         last = dict(self.settings["lastSent"])
         last[contact.id] = time.time()
@@ -381,14 +405,15 @@ class AppModel(GObject.Object):
         self.changed()
 
         def ok(_):
+            log.info("signal", "sent to contact %s" % contact.id)
             self.problem = None
             self.changed()
 
         def fail(error):
+            log.warning("signal", "not sent to contact %s: %s" % (contact.id, error))
             self.sent = None
             if isinstance(error, AuthError) and error.ends_session:
-                self.sign_out()
-                self.problem = tr("Нужно войти заново")
+                self._session_lost(error)
             else:
                 self.problem = tr("Не улетело, проверь интернет")
             self.changed()
@@ -401,10 +426,12 @@ class AppModel(GObject.Object):
         online, so "Улетело" is all the sender ever learns."""
         if self.anyone_wait() is not None or self.anyone_sending:
             return
+        log.info("signal", "sending to anyone")
         self.anyone_sending = True
         self.changed()
 
         def ok(_):
+            log.info("signal", "sent to anyone")
             self.anyone_sending = False
             self.settings["anyoneSentAt"] = time.time()
             self.problem = None
@@ -413,10 +440,10 @@ class AppModel(GObject.Object):
             self.changed()
 
         def fail(error):
+            log.warning("signal", "not sent to anyone: %s" % error)
             self.anyone_sending = False
             if isinstance(error, AuthError) and error.ends_session:
-                self.sign_out()
-                self.problem = tr("Нужно войти заново")
+                self._session_lost(error)
             elif isinstance(error, APIError) and error.status == 429:
                 # Sent from another device this hour: the server says how long is left.
                 self.settings["anyoneSentAt"] = anyone_sent_after_429(time.time(), error.retry_after)
@@ -445,17 +472,21 @@ class AppModel(GObject.Object):
         return palette.at(self.settings["myColor"]).color
 
     def receive(self):
-        if self.is_paused or not self.settings["receiveHere"]:
-            return
+        if self.is_paused:
+            return log.info("signal", "not shown: paused (%s)" % self.pause_text())
+        if not self.settings["receiveHere"]:
+            return log.info("signal", "not shown: «Получать сердечки» is off here")
         # Not shown, and not saved for later: a signal is about the moment.
         if self.settings["quietWhenPresenting"] and self.presenting():
-            return
+            return log.info("signal", "not shown: something is full screen, mirrored or shared")
         # The server lets one signal per sender through each second; a rarer
         # glow is this computer's own choice, and the ones in between are not shown.
         now = time.monotonic()
         if self.last_shown and now - self.last_shown < self.min_gap:
-            return
+            return log.info("signal", "not shown: %.0f s since the last glow, fewer than %d" % (
+                now - self.last_shown, self.min_gap))
         self.last_shown = now
+        log.info("signal", "shown")
         self.play_effect()
 
     def play_effect(self):
@@ -495,11 +526,13 @@ class AppModel(GObject.Object):
             until = until_morning(datetime.datetime.now()).timestamp()
         else:
             until = FOREVER
+        log.info("pause", "on: %s" % length)
         self.settings["pausedUntil"] = until
         self.emit("icon-changed")
         self.changed()
 
-    def resume(self):
+    def resume(self, why="by hand"):
+        log.info("pause", "off: %s" % why)
         self.settings["pausedUntil"] = None
         self.emit("icon-changed")
         self.changed()
@@ -507,7 +540,7 @@ class AppModel(GObject.Object):
     def _pause_tick(self):
         until = self.settings["pausedUntil"]
         if until is not None and until <= time.time():
-            self.resume()
+            self.resume("its time is up")
         return True
 
     # ---- contacts -----------------------------------------------------------------
@@ -560,7 +593,10 @@ class AppModel(GObject.Object):
         return random.choice(free or range(len(palette.ALL)))
 
     def add_contact(self, code, label, color, close, done, fail):
+        log.info("book", "adding by code %s, close %s, color %s" % (log.code(code), close, color))
+
         def added(contact):
+            log.info("book", "added contact %s" % contact.id)
             if contact.color is None:
                 contact.color = color
             self.contacts.append(contact)
@@ -583,6 +619,8 @@ class AppModel(GObject.Object):
                 done(None)
 
         if new_label is not None or new_color is not None:
+            log.info("book", "contact %s:%s%s" % (contact.id, " renamed, " + log.length(label) if new_label is not None
+                                                  else "", " color %s" % color if new_color is not None else ""))
             self.serial.submit(self.api.update_contact, contact.id, new_label, None, None, new_color, done=saved, fail=fail)
         else:
             saved(None)
@@ -593,6 +631,7 @@ class AppModel(GObject.Object):
         if current is None or current.close == close:
             return
         current.close = close
+        log.info("book", "contact %s %s «Рядом»" % (contact.id, "into" if close else "out of"))
         self.changed()
 
         def fail(error):
@@ -601,6 +640,8 @@ class AppModel(GObject.Object):
         self.serial.submit(self.api.update_contact, contact.id, None, None, close, fail=fail)
 
     def remove(self, contact, done, fail):
+        log.info("book", "removing contact %s" % contact.id)
+
         def removed(_):
             self.contacts = [c for c in self.contacts if c.id != contact.id]
             last = dict(self.settings["lastSent"])
@@ -630,6 +671,7 @@ class AppModel(GObject.Object):
             self.set_close(person, False)
             return True
         if not person.close and self.close_full:
+            log.info("book", "contact %s not into «Рядом»: it holds %d already" % (person.id, MAX_CLOSE))
             return False
         self.set_close(person, True)
         close = [c for c in self.close_contacts if c.id != person.id]
@@ -657,6 +699,8 @@ class AppModel(GObject.Object):
                 contact.position = index
                 updates.append((contact.id, index))
         if updates:
+            log.info("book", "new order: %d positions to save" % len(updates))
+
             def save():
                 for id_, position in updates:
                     self.api.update_contact(id_, position=position)
@@ -665,6 +709,7 @@ class AppModel(GObject.Object):
 
     def _save_failed(self, text):
         def fail(error):
+            log.warning("book", "not saved: %s; loading the book again" % error)
             self.problem = text
             self.changed()
             self.reload()
@@ -677,7 +722,9 @@ class AppModel(GObject.Object):
             return None
         own = invite_id(self.invite_url) if self.invite_url else None
         if own and bare(own) == bare(code):
+            log.info("link", "the clipboard holds the user's own invite")
             return None
+        log.info("link", "the clipboard holds an invite: %s" % log.code(code))
         return code
 
     # ---- links --------------------------------------------------------------------
@@ -685,12 +732,14 @@ class AppModel(GObject.Object):
     def handle(self, url):
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in config.URL_SCHEMES:
-            return
+            return log.info("link", "not ours: %s" % parts.scheme)
         if parts.netloc == "add":
             # The whole link, not the path: its leading "/" would leave invite_id an empty id.
             invite = invite_id(url)
             if invite is None:
-                return
+                return log.info("link", "an add link without an invite code")
+            log.info("link", "add %s: %s" % (log.code(invite), "the add form" if self.signed_in else
+                                              "after signing in"))
             if self.signed_in:
                 self.route = ("add", invite)
             else:
@@ -702,11 +751,13 @@ class AppModel(GObject.Object):
             # redirect, then its "back" button, or a restored tab): the first
             # one signs in and uses up the state, so a late copy is no news.
             if self.signed_in and not self.waiting_for_browser:
-                return
+                return log.info("auth", "sign-in link again, already signed in: nothing to do")
+            log.info("auth", "sign-in link from the browser")
 
             def done(_):
                 self.waiting_for_browser = False
                 self.problem = None
+                self.sign_in_failed = False
                 self._did_sign_in()
                 self.emit("show-menu")
 
@@ -714,7 +765,9 @@ class AppModel(GObject.Object):
                 self.waiting_for_browser = False
                 if self.signed_in:  # a copy that lost the race to the first one
                     return
-                self.problem = self.error_text(error)
+                log.warning("auth", "sign-in failed: %s" % (error.code if isinstance(error, AuthError) else error))
+                self.problem = error.reason if isinstance(error, AuthError) else self.error_text(error)
+                self.sign_in_failed = True
                 self.changed()
                 self.emit("show-menu")
 
@@ -726,6 +779,8 @@ class AppModel(GObject.Object):
         """Google, Apple and email all happen on the site's /signin/ page."""
         self.waiting_for_browser = True
         self.problem = None
+        self.sign_in_failed = False
+        log.info("auth", "sign-in: opening the browser")
         self.open_uri(self.auth.sign_in_url())
         self.changed()
 
@@ -742,6 +797,18 @@ class AppModel(GObject.Object):
             self.route = "main"
         self.changed()
 
+    def _session_lost(self, error=None):
+        """The server no longer takes the session (a refresh refused, the account
+        disabled): signed out, and the sign-in screen says why."""
+        log.warning("auth", "the session is over: %s" % (getattr(error, "code", None) or "signed out"))
+        self.sign_out("the session is over")
+        if isinstance(error, AuthError) and error.code is not None:
+            self.problem = error.reason
+            self.sign_in_failed = True
+        else:
+            self.problem = tr("Нужно войти заново")
+        self.changed()
+
     def sign_out_here(self):
         """«Выйти»: this computer's device goes too (best effort), then the session."""
         own = self.own_device_id
@@ -749,14 +816,17 @@ class AppModel(GObject.Object):
         def gone(_=None):
             if self.settings["device"] and self.settings["device"].get("id") == own:
                 self.settings["device"] = None
-            self.sign_out()
+            self.sign_out("«Выйти»")
 
+        log.info("auth", "«Выйти»: device %s goes too" % (own or "none"))
         if own is None:
-            return self.sign_out()
+            return self.sign_out("«Выйти»")
         self.stream.stop()
         tasks.run(self.api.delete_device, own, done=gone, fail=gone)
 
-    def sign_out(self):
+    def sign_out(self, why="signed out"):
+        log.info("auth", "sign out: %s" % why)
+        self.sign_in_failed = False
         self.stream.stop()
         self.stream.device = None
         self.no_room_for_device = False
@@ -777,10 +847,13 @@ class AppModel(GObject.Object):
         self.changed()
 
     def delete_account(self, done, fail):
+        log.info("auth", "deleting the account")
+
         def deleted(_):
+            log.info("auth", "account deleted")
             self.settings["lastSent"] = {}
             self.settings["device"] = None
-            self.sign_out()
+            self.sign_out("the account was deleted")
             done(None)
         tasks.run(self.api.delete_me, done=deleted, fail=fail)
 

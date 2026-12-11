@@ -201,7 +201,8 @@ class TrayUpdateTest(unittest.TestCase):
 
     def items(self, update):
         from lovearound import tray
-        actions = {k: (lambda: None) for k in ("popup", "updates", "update", "quit")}
+        actions = {k: (lambda: None) for k in ("popup", "updates", "update", "report", "copy-report",
+                                                "log-folder", "quit")}
         return {i.key: i for i in tray.menu_items(types.SimpleNamespace(signed_in=False), actions, update)}
 
     def test_the_menu_offers_a_release_in_place_of_the_check(self):

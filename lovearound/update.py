@@ -6,7 +6,7 @@ import time
 
 from gi.repository import GLib
 
-from . import config, tasks
+from . import config, log, tasks
 
 CHECK_TIMEOUT = 60
 INSTALL_TIMEOUT = 600
@@ -46,6 +46,7 @@ def _get_sh(path, args, timeout, stdout=None):
     try:
         process = subprocess.Popen(["sh", path, *args], stdout=stdout, text=True, start_new_session=True)
     except OSError as error:
+        log.error("update", "get.sh %s: %s" % (" ".join(args), error))
         raise Failed from error
     try:
         out, _ = process.communicate(timeout=timeout)
@@ -55,8 +56,10 @@ def _get_sh(path, args, timeout, stdout=None):
         except ProcessLookupError:
             pass
         process.wait()
+        log.error("update", "get.sh %s: no end in %d s, stopped" % (" ".join(args), timeout))
         raise Failed from error
     if process.returncode != 0:
+        log.error("update", "get.sh %s: exit status %d" % (" ".join(args), process.returncode))
         raise Failed
     return out
 
@@ -64,6 +67,7 @@ def _get_sh(path, args, timeout, stdout=None):
 def latest(path):
     version = _get_sh(path, ["--latest"], CHECK_TIMEOUT, stdout=subprocess.PIPE).strip()
     if parse(version) is None:
+        log.error("update", "get.sh --latest said %r, not a version" % version[:40])
         raise Failed
     return version
 
@@ -122,15 +126,20 @@ class Updater:
         if self.busy:
             return
         self.checked_at = time.time()
+        log.info("update", "checking%s" % (", asked by the user" if self.asked else ""))
 
         def done(found):
             if newer(found, self.current):
+                log.info("update", "found %s (this is %s)" % (found, self.current))
                 self._set("available", found)
-            elif self.asked:
-                self._set("latest")
+            else:
+                log.info("update", "the latest is %s: nothing new" % found)
+                if self.asked:
+                    self._set("latest")
             self.asked = False
 
         def fail(_):
+            log.warning("update", "the check failed")
             if self.asked:
                 self._set("check-failed")
             self.asked = False
@@ -154,6 +163,14 @@ class Updater:
     def install(self):
         if self.busy or not self.version:
             return
+        log.info("update", "downloading and installing %s" % self.version)
         self._set("installing", self.version)
-        self._run(install, self.path, self.version, done=lambda _: self.on_installed(),
-                  fail=lambda _: self._set("install-failed", self.version))
+
+        def done(_):
+            log.info("update", "%s installed" % self.version)
+            self.on_installed()
+
+        def fail(_):
+            log.error("update", "%s not installed" % self.version)
+            self._set("install-failed", self.version)
+        self._run(install, self.path, self.version, done=done, fail=fail)

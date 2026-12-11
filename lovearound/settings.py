@@ -2,10 +2,9 @@
 this computer; each contact's color is kept on the server with the contact."""
 import json
 import os
-import sys
 import tempfile
 
-from . import config
+from . import config, log
 
 DEFAULTS = {
     "myColor": 1,
@@ -47,8 +46,8 @@ class Settings:
                 stored = json.load(f)
             if isinstance(stored, dict):
                 self.values.update({k: v for k, v in stored.items() if k in DEFAULTS})
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            log.warning("settings", "can't read %s, the defaults it is: %s" % (self.path, error))
 
     def __getitem__(self, key):
         return self.values[key]
@@ -72,7 +71,7 @@ class Settings:
                 json.dump(self.values, f, ensure_ascii=False, indent=1)
             os.replace(tmp, self.path)
         except OSError as error:
-            print(f"lovearound: can't save {self.path}: {error}", file=sys.stderr)
+            log.error("settings", "can't save %s: %s" % (self.path, error))
             if tmp:
                 try:
                     os.remove(tmp)

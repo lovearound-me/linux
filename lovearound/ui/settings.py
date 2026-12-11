@@ -6,12 +6,13 @@ import re
 
 from gi.repository import GLib, Gtk
 
-from .. import config, palette, tasks
+from .. import config, log, palette, tasks
 from .. import device_kinds as dk
 from .. import model as m
 from .. import i18n
 from ..api import APIError
 from ..i18n import tr, trn
+from . import support
 from . import widgets as w
 
 WIDTH = 420
@@ -226,7 +227,8 @@ class DevicesTab(Gtk.Box):
             self.error.hide()
             self.render()
 
-        def fail(_):
+        def fail(error):
+            log.warning("device", "the list not loaded: %s" % error)
             self._fail(tr("Не получилось загрузить устройства"))
         tasks.run(self.model.api.devices, done=done, fail=fail)
 
@@ -475,17 +477,23 @@ class DevicesTab(Gtk.Box):
 
     def change(self, device, fields):
         """One change; the server's answer replaces the device."""
+        shown = ", ".join("%s=%s" % (k, log.length(v) if k == "name" else repr(v)) for k, v in fields.items())
+        log.info("device", "device %s: %s" % (device.id, shown))
+
         def done(changed):
             self.devices = [changed if d.id == device.id else d for d in self.devices]
             self.error.hide()
             self.render()
 
         def fail(error):
+            log.warning("device", "device %s not changed: %s" % (device.id, error))
             self._fail(str(error) if isinstance(error, APIError) and error.status == 429 else tr("Не получилось сохранить"))
             self.render()
         tasks.run(self.model.api.change_device, device.id, fields, done=done, fail=fail)
 
     def new_token(self, device):
+        log.info("device", "device %s: a new token" % device.id)
+
         def done(token):
             self.token_asked = False
             self.model.created_device = (device.name, token)
@@ -493,6 +501,7 @@ class DevicesTab(Gtk.Box):
             self.render()
 
         def fail(error):
+            log.warning("device", "device %s: no new token: %s" % (device.id, error))
             self.token_asked = False
             known = isinstance(error, APIError) and (error.message == "no_token" or error.status == 429)
             self._fail(str(error) if known else tr("Не получилось, попробуй ещё раз"))
@@ -505,9 +514,11 @@ class DevicesTab(Gtk.Box):
         self.busy = True
         self.error.hide()
         self._update_button()
+        log.info("device", "connecting a board: name %s, %s" % (log.length(name), "+".join(capabilities)))
 
         def done(result):
             device, token = result
+            log.info("device", "board connected: device %s" % device.id)
             self.busy = False
             self.adding = False
             self.devices.append(device)
@@ -517,6 +528,7 @@ class DevicesTab(Gtk.Box):
             self.render()
 
         def fail(error):
+            log.warning("device", "board not connected: %s" % error)
             self.busy = False
             self._update_button()
             if isinstance(error, APIError) and error.status == 409:
@@ -526,13 +538,16 @@ class DevicesTab(Gtk.Box):
         tasks.run(self.model.api.add_device, name, capabilities, done=done, fail=fail)
 
     def remove(self, device):
+        log.info("device", "device %s: %s" % (device.id, dk.removal(device)))
+
         def done(_):
             self.devices = [d for d in self.devices if d.id != device.id]
             self.confirm = False
             self.opened = None
             self.render()
 
-        def fail(_):
+        def fail(error):
+            log.warning("device", "device %s not removed: %s" % (device.id, error))
             self.confirm = False
             self._fail(tr("Не получилось отключить, попробуй ещё раз"))
             self.render()
@@ -572,6 +587,11 @@ class SettingsWindow(Gtk.Window):
         switcher = Gtk.StackSwitcher(stack=self.stack, homogeneous=True)
         root.pack_start(switcher, False, False, 0)
         root.pack_start(self.stack, False, False, 0)
+        # «Love Around 0.2.x · Скопировать отчёт для поддержки · Открыть папку с логом»
+        self.support_notice = support.notice_label()
+        self.support_notice.set_xalign(0.5)
+        root.pack_end(self.support_notice, False, False, 0)
+        root.pack_end(support.footer(config.VERSION, app.reports, self.support_notice), False, False, 0)
 
         self.signal_tab = w.vbox(16)
         self.when_tab = w.vbox(16)
@@ -580,8 +600,6 @@ class SettingsWindow(Gtk.Window):
         self.account_body = w.vbox(16)
         self.account_tab.pack_start(self.account_body, False, False, 0)
         self.account_tab.pack_start(self._language_row(), False, False, 0)
-        self.account_tab.pack_start(w.label("Love Around " + config.VERSION, "note", xalign=0.5, selectable=True),
-                                    False, False, 0)
         self.updater = app.updater
         if self.updater:
             self.connect("hide", lambda _: self.updater.dismiss())
@@ -602,6 +620,7 @@ class SettingsWindow(Gtk.Window):
         self.refresh()
 
     def _tab(self, *_):
+        log.info("window", "settings: tab %s" % self.stack.get_visible_child_name())
         if self.stack.get_visible_child() is self.devices_tab:
             self.devices_tab.load()
         self.resize(WIDTH, 1)

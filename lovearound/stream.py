@@ -5,7 +5,7 @@ import urllib.parse
 
 from gi.repository import Gio, GLib, Soup
 
-from . import config, tasks
+from . import config, log, tasks
 from .auth import AuthError
 
 PING = 30
@@ -26,7 +26,7 @@ class Stream:
         # The server says the device is not this account's computer (removed elsewhere):
         # the stream stops; the owner makes a new one and starts it again.
         self.on_bad_device = lambda: None
-        self.on_auth_lost = lambda: None
+        self.on_auth_lost = lambda error=None: None
         # The address book may have changed: on every (re)connect, since events
         # could be missed while offline, and on a "sync" hint from the server.
         self.on_sync = lambda: None
@@ -53,18 +53,22 @@ class Stream:
     def start(self):
         if self.running:
             return
+        log.info("stream", "start")
         self.running = True
         self.backoff = 1
         self._connect()
 
     def stop(self):
+        if self.running:
+            log.info("stream", "stop")
         self.running = False
         self._teardown()
 
-    def restart(self):
+    def restart(self, why="asked"):
         """After sleep or a network change the old socket is likely dead."""
         if not self.running:
             return
+        log.info("stream", "reconnecting now: %s" % why)
         self._teardown()
         self.backoff = 1
         self._connect()
@@ -101,9 +105,10 @@ class Stream:
 
         def failed(error):
             if isinstance(error, AuthError) and error.ends_session:
-                self.on_auth_lost()
+                log.warning("stream", "no token, the session is over: %s" % (error.code or "signed out"))
+                self.on_auth_lost(error)
             else:
-                self._schedule_reconnect(gen)
+                self._schedule_reconnect(gen, "no token: %s" % (error.code if isinstance(error, AuthError) else error))
 
         tasks.run(self.auth.token, force, done=got_token, fail=failed)
 
@@ -113,6 +118,8 @@ class Stream:
             url += "?" + urllib.parse.urlencode({"device": self.device})
         elif not self.anyone:
             url += "?" + urllib.parse.urlencode({"anyone": "false"})
+        log.info("stream", "connecting%s" % (" as device %s" % self.device if self.device else
+                                            "" if self.anyone else ", not taking signals to anyone"))
         msg = Soup.Message.new("GET", url)
         headers = msg.get_request_headers()
         headers.append("Authorization", "Bearer " + token)
@@ -125,26 +132,30 @@ class Stream:
         gen, msg = data
         try:
             conn = session.websocket_connect_finish(result)
-        except GLib.Error:
+        except GLib.Error as error:
             if gen != self.generation:
                 return
-            if msg.get_status() == 401:
+            status = msg.get_status()
+            if status == 401:
                 self.refresh_token = True
-            if msg.get_status() == 400 and self.device:
+            if status == 400 and self.device:
+                log.warning("stream", "handshake refused: 400, device %s is not this account's computer" % self.device)
                 self.running = False
                 self._teardown()
                 self.on_bad_device()
                 return
-            self._schedule_reconnect(gen)
+            self._schedule_reconnect(gen, "handshake failed: HTTP %d, %s" % (status, error.message))
             return
         if gen != self.generation or not self.running:
             conn.close(Soup.WebsocketCloseCode.GOING_AWAY, None)
             return
         self.conn = conn
+        log.info("stream", "connected")
         conn.set_keepalive_interval(PING)
         conn.connect("message", self._message, gen)
-        conn.connect("closed", lambda c: self._schedule_reconnect(gen))
-        conn.connect("error", lambda c, e: self._schedule_reconnect(gen))
+        conn.connect("closed", lambda c: self._schedule_reconnect(
+            gen, "closed by the server: %s %s" % (c.get_close_code(), c.get_close_data() or "")))
+        conn.connect("error", lambda c, e: self._schedule_reconnect(gen, "socket error: %s" % e.message))
         self.last_heard = time.monotonic()
         try:
             conn.connect("pong", lambda c, d: self._heard(gen))
@@ -161,7 +172,7 @@ class Stream:
             return False
         if time.monotonic() - self.last_heard > STALE:
             self.watchdog = None
-            self._schedule_reconnect(gen)
+            self._schedule_reconnect(gen, "nothing heard for %d s" % STALE)
             return False
         return True
 
@@ -175,35 +186,45 @@ class Stream:
         try:
             msg = json.loads(text)
         except ValueError:
+            log.warning("stream", "a message that is not JSON, %d bytes" % len(text))
             return
         if not isinstance(msg, dict):
             return
         kind = msg.get("type")
         if kind == "ready":
+            log.info("stream", "ready")
             self.backoff = 1
             self._set_online(True)
             self.on_sync()
         elif kind == "sync":
+            log.info("stream", "sync: the book changed")
             self.on_sync()
         elif kind == "event":
             # Unknown types and versions are ignored, so old apps survive new events.
             event = msg.get("event")
             if isinstance(event, dict) and event.get("type") == "signal" and event.get("v") == 1:
+                log.info("signal", "received: event %s" % (event.get("id") or msg.get("id") or "?"))
                 self.on_signal()
+            else:
+                log.info("stream", "an event this version ignores: %s" % (
+                    event.get("type") if isinstance(event, dict) else type(event).__name__))
+        else:
+            log.info("stream", "a message this version ignores: %s" % kind)
 
     def _network_changed(self, monitor, available):
         # A live socket is checked by the pings; a dead one waiting out its
         # backoff tries again right away once there is a network.
         if available and self.running and not self.online:
-            self.restart()
+            self.restart("the network is back")
 
-    def _schedule_reconnect(self, gen):
+    def _schedule_reconnect(self, gen, why="gone"):
         if not self.running or gen != self.generation:
             return
         self._teardown()
         nxt = self.generation
         delay = self.backoff
         self.backoff = min(self.backoff * 2, 60)
+        log.info("stream", "disconnected (%s); again in %d s" % (why, delay))
 
         def again():
             self.retry = None

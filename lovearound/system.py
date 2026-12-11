@@ -3,11 +3,10 @@ the extensions of GNOME Shell, and the package manager for updates."""
 import os
 import shutil
 import subprocess
-import sys
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from . import config
+from . import config, log
 
 try:
     import gi
@@ -47,13 +46,16 @@ class System:
             try:
                 self.sound = GSound.Context()
                 self.sound.init()
-            except GLib.Error:
+            except GLib.Error as error:
+                log.warning("system", "no sound: %s" % error.message)
                 self.sound = None
+        else:
+            log.info("system", "no GSound: signals make no sound")
         self.bus = None
         try:
             self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        except GLib.Error:
-            pass
+        except GLib.Error as error:
+            log.warning("system", "no session bus: %s" % error.message)
 
     # ---- autostart --------------------------------------------------------------
 
@@ -84,18 +86,25 @@ class System:
                     f.write(AUTOSTART.format(launcher=config.launcher()))
             elif os.path.exists(path):
                 os.remove(path)
+            log.info("system", "autostart %s" % ("on" if on else "off"))
             return True
         except OSError as error:
-            print(f"lovearound: autostart: {error}", file=sys.stderr)
+            log.error("system", "autostart %s failed: %s" % ("on" if on else "off", error))
             return False
 
     # ---- small things -------------------------------------------------------------
 
     def open_uri(self, uri):
+        shown = log.link(uri) if config.is_link(uri) else uri.split("?")[0]
         try:
             Gio.AppInfo.launch_default_for_uri(uri, None)
-        except GLib.Error:
-            subprocess.Popen(["xdg-open", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            log.info("system", "opened " + shown)
+        except GLib.Error as error:
+            log.warning("system", "can't open %s (%s): xdg-open" % (shown, error.message))
+            try:
+                subprocess.Popen(["xdg-open", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError as again:
+                log.error("system", "xdg-open: %s" % again)
 
     def clipboard_text(self):
         """What is on the clipboard now; Wayland gives it only to a focused window, else None."""
@@ -115,8 +124,8 @@ class System:
         try:
             self.sound.play_simple({GSound.ATTR_EVENT_ID: "message-new-instant",
                                     GSound.ATTR_EVENT_DESCRIPTION: "Love Around"}, None)
-        except GLib.Error:
-            pass
+        except GLib.Error as error:
+            log.warning("system", "sound: %s" % error.message)
 
     @staticmethod
     def reduce_motion():
@@ -130,11 +139,14 @@ class System:
         """After sleep the socket is dead but may look alive for a minute: reconnect at once."""
         try:
             system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        except GLib.Error:
+        except GLib.Error as error:
+            log.warning("system", "no system bus, sleep is not watched: %s" % error.message)
             return
 
         def signal(connection, sender, path, iface, name, params):
-            if not params.unpack()[0]:
+            going = params.unpack()[0]
+            log.info("system", "going to sleep" if going else "woke up from sleep")
+            if not going:
                 callback()
         system.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
                                 "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE, signal)
@@ -165,11 +177,13 @@ class System:
 
     def log_out(self):
         """GNOME's own "Log out?" dialog: the user confirms there (or cancels)."""
+        log.info("system", "«Выйти из системы»")
         if self.bus is not None:
             def finished(bus, result):
                 try:
                     bus.call_finish(result)
-                except GLib.Error:
+                except GLib.Error as error:
+                    log.warning("system", "GNOME's log out: %s; gnome-session-quit" % error.message)
                     self._log_out_command()
             # Mode 0: with the confirmation dialog.
             self.bus.call("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager",
@@ -190,8 +204,9 @@ class System:
         def finished(bus, result):
             try:
                 bus.call_finish(result)
-            except GLib.Error:
-                pass
+                log.info("system", "extension %s: EnableExtension asked" % uuid)
+            except GLib.Error as error:
+                log.warning("system", "extension %s: EnableExtension: %s" % (uuid, error.message))
             if done:
                 GLib.timeout_add(600, lambda: done() and False)
         self.bus.call("org.gnome.Shell.Extensions", "/org/gnome/Shell/Extensions", "org.gnome.Shell.Extensions",
@@ -215,13 +230,18 @@ class System:
             enabled = [u for u in enabled if u not in stale]
             shell.set_strv("enabled-extensions", enabled)
         if uuid in shell.get_strv("disabled-extensions"):
+            log.info("system", "extension %s: turned off by the user, left alone" % uuid)
             return False
         if uuid not in enabled:
             shell.set_strv("enabled-extensions", enabled + [uuid])
+            log.info("system", "extension %s: added to enabled-extensions" % uuid)
         # dconf writes in the background; a failed write (a home the user can't
         # write to) is undone by then.
         Gio.Settings.sync()
-        return uuid in shell.get_strv("enabled-extensions")
+        on = uuid in shell.get_strv("enabled-extensions")
+        if not on:
+            log.warning("system", "extension %s: enabled-extensions didn't keep it" % uuid)
+        return on
 
     # ---- updates ------------------------------------------------------------------------
 
@@ -232,6 +252,7 @@ class System:
                         ["update-manager"], ["software-properties-gtk"]):
             if shutil.which(command[0]):
                 subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                log.info("update", "the desktop's updater: " + command[0])
                 return True
         return False
 
@@ -254,5 +275,7 @@ class System:
     def restart(*extra):
         """The new version in this process's place, quietly in the tray, with `extra`
         as its only other options: every option this process started with has acted once."""
-        start = ["-m", "lovearound"] if sys.argv[0].endswith("__main__.py") else [sys.argv[0]]
-        os.execv(sys.executable, [sys.executable] + start + ["--background"] + list(extra))
+        command = config.self_command() + ["--background"] + list(extra)
+        log.info("app", "restart: " + " ".join(command))
+        log.close()
+        os.execv(command[0], command)

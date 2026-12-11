@@ -5,6 +5,7 @@ from gi.repository import Gtk
 from .. import config, palette
 from ..model import invite_id
 from ..i18n import N_, tr
+from . import support
 from . import widgets as w
 
 
@@ -18,10 +19,12 @@ def _bare(code):
 class SignInView(Gtk.Box):
     """One button: Google, Apple and email all happen on lovearound.me/signin in the browser."""
 
-    def __init__(self, model, quit_app):
+    def __init__(self, model, quit_app, on_copied=lambda: None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         self.model = model
         self.quit_app = quit_app
+        self.on_copied = on_copied
+        self.failure = None
 
         top = w.vbox(10)
         top.set_margin_top(8)
@@ -63,6 +66,9 @@ class SignInView(Gtk.Box):
         self.note.set_justify(Gtk.Justification.CENTER)
         self.note.set_no_show_all(True)
         self.pack_start(self.note, False, False, 0)
+        # A sign-in that failed: what happened, and a way to tell us.
+        self.failure_box = w.vbox(0)
+        self.pack_start(self.failure_box, False, False, 0)
 
         self.pack_start(Gtk.Separator(), False, False, 0)
         footer = Gtk.Box()
@@ -73,8 +79,16 @@ class SignInView(Gtk.Box):
     def refresh(self):
         self.stack.set_visible_child_name("waiting" if self.model.waiting_for_browser else "choose")
         text = self.model.problem
-        self.note.set_text(text or "")
-        self.note.set_visible(bool(text))
+        failed = bool(text) and self.model.sign_in_failed and self.model.reports is not None
+        self.note.set_text("" if failed else text or "")
+        self.note.set_visible(bool(text) and not failed)
+        if (text if failed else None) != self.failure:
+            self.failure = text if failed else None
+            w.clear(self.failure_box)
+            if failed:
+                self.failure_box.pack_start(support.sign_in_failure(text, self.model.reports, self.on_copied),
+                                            False, False, 0)
+                self.failure_box.show_all()
 
     def reset(self):
         """Each opening starts from the button."""

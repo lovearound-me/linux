@@ -51,6 +51,24 @@ def launcher():
     return "lovearound"
 
 
+def self_command(argv0=None, executable=None):
+    """The command that starts this app again, as it was started: the launcher, or
+    `python3 -m lovearound` in a checkout."""
+    import sys
+    argv0 = sys.argv[0] if argv0 is None else argv0
+    executable = executable or sys.executable
+    if not argv0 or argv0.endswith("__main__.py") or argv0 == "-m":
+        return [executable, "-m", "lovearound"]
+    return [executable, os.path.abspath(argv0)]
+
+
+def cache_dir():
+    base = os.environ.get("XDG_CACHE_HOME") or ""
+    if not os.path.isabs(base):
+        base = os.path.expanduser("~/.cache")
+    return os.path.join(base, "lovearound")
+
+
 def config_dir():
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     return os.path.join(base, "lovearound")

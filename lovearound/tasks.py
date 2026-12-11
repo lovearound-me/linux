@@ -4,6 +4,17 @@ import threading
 
 from gi.repository import GLib
 
+from . import log
+
+
+def _expected(error):
+    """Errors the caller words for the user and the API logs; anything else is a bug, logged in full."""
+    from .api import APIError
+    from .auth import AuthError
+    from .http import Unreachable
+    from .update import Failed
+    return isinstance(error, (APIError, AuthError, Unreachable, Failed))
+
 
 def _deliver(callback, value):
     if callback:
@@ -15,6 +26,8 @@ def _work(fn, args, done, fail):
     try:
         result = fn(*args)
     except Exception as error:  # noqa: BLE001 - handed to the caller as is
+        if not _expected(error):
+            log.error("task", "%s failed" % getattr(fn, "__qualname__", fn), error)
         GLib.idle_add(_deliver, fail, error)
     else:
         GLib.idle_add(_deliver, done, result)

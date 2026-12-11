@@ -1,7 +1,8 @@
 """The server's REST API; see docs/schema.md. Called on worker threads."""
+import time
 from dataclasses import dataclass
 
-from . import config, http
+from . import config, http, log
 from .i18n import N_, tr
 
 
@@ -167,16 +168,30 @@ class API:
         self._request("DELETE", "v1/me")
 
     def _request(self, method, path, body=None):
+        """Logged: method, path (ids only), status, the error code, how long it took. Never the
+        token or a body."""
         for attempt in range(2):
             token = self.auth.token(force_refresh=attempt > 0)
             headers = {"Authorization": "Bearer " + token, "X-Client": config.CLIENT}
-            status, json_ = http.call(method, config.API_BASE + "/" + path, body=body, headers=headers)
+            started = time.monotonic()
+            try:
+                status, json_ = http.call(method, config.API_BASE + "/" + path, body=body, headers=headers)
+            except http.Unreachable as error:
+                log.warning("api", "%s /%s: no answer after %d ms: %s" % (
+                    method, path, (time.monotonic() - started) * 1000, error))
+                raise
+            ms = (time.monotonic() - started) * 1000
             if status == 401 and attempt == 0:
+                log.info("api", "%s /%s → 401 in %d ms; again with a fresh token" % (method, path, ms))
                 continue
             if not 200 <= status < 300:
                 # `code` is for programs; `error` is the same in words and may change.
                 wait = json_.get("retry_after")
                 wait = wait if isinstance(wait, (int, float)) and not isinstance(wait, bool) and wait > 0 else None
-                raise APIError(status, json_.get("code") or json_.get("error") or "", retry_after=wait)
+                code = json_.get("code") or json_.get("error") or ""
+                log.warning("api", "%s /%s → %d %s in %d ms%s" % (method, path, status, code or "(no code)", ms,
+                                                                 ", retry after %d s" % wait if wait else ""))
+                raise APIError(status, code, retry_after=wait)
+            log.info("api", "%s /%s → %d in %d ms" % (method, path, status, ms))
             return json_
         raise APIError(401, "unauthorized")

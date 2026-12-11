@@ -17,7 +17,7 @@ import cairo
 import gi
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from . import effect
+from . import effect, log
 from .i18n import tr
 
 try:
@@ -68,9 +68,15 @@ class ShellExtension:
 
     def play(self, color, emoji, count, calm):
         chars = effect.SETS[emoji] if isinstance(emoji, str) else emoji
+
+        def done(bus, result):
+            try:
+                bus.call_finish(result)
+            except GLib.Error as error:
+                log.warning("overlay", "the GNOME extension's Play: %s" % error.message)
         self.bus.call("org.gnome.Shell", SHELL_PATH, SHELL_IFACE, "Play",
                       GLib.Variant("(sasib)", ("#%06x" % color, chars, count, calm)),
-                      None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None, None)
+                      None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None, done)
 
     def presenting(self):
         """Something full screen or the screen being shared or recorded."""
@@ -180,6 +186,8 @@ class Overlay:
     def play(self, color, emoji, count, calm, incoming=False):
         """`incoming`: a signal to this person, not the echo of one they sent."""
         kind = self.kind()
+        log.info("overlay", "%s glow: %s%s" % ("incoming" if incoming else "sent", kind,
+                                              ", calm" if calm else ""))
         if kind == "shell":
             self.shell.play(color, emoji, count, calm)
         elif kind == "layer":

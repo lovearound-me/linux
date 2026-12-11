@@ -11,9 +11,10 @@ import time
 import cairo
 from gi.repository import Gdk, GLib, Gtk
 
+from .. import log
 from .. import model as m
 from .. import overlay
-from . import forms, style
+from . import forms, style, support
 from ..i18n import N_, tr
 from . import widgets as w
 
@@ -369,6 +370,15 @@ class Popup(Gtk.Window):
         self.root.set_border_width(14)
         self.root.set_size_request(WIDTH, -1)
         self.add(self.root)
+        # «Отчёт скопирован…» at the bottom, for a few seconds.
+        self.toast_text = w.label("", wrap=True, width_chars=36)
+        self.toast_box = w.classes(w.vbox(0, self.toast_text), "toast")
+        self.toast_box.set_margin_top(10)
+        self.toast_box.set_no_show_all(True)
+        self.toast_text.show()
+        self.root.pack_end(self.toast_box, False, False, 0)
+        self.toast_hide = None
+        self.copy_wait = None
         self.kind = None
         self.view = None
         self.was_active = False
@@ -395,7 +405,8 @@ class Popup(Gtk.Window):
             if self.view:
                 self.view.destroy()
             if wanted[0] == "signin":
-                self.view = forms.SignInView(self.model, self.app.quit_app)
+                self.view = forms.SignInView(self.model, lambda: self.app.quit_app("«Закрыть» on the sign-in screen"),
+                                             self.toast)
             elif wanted[0] == "add":
                 self.view = forms.AddForm(self.model, wanted[1], on_back=self._back, on_added=lambda _: self._back())
             else:
@@ -437,6 +448,8 @@ class Popup(Gtk.Window):
             self.hide()
 
     def do_hide(self):
+        if self.get_visible():
+            log.info("window", "popup closed")
         Gtk.Window.do_hide(self)
         self.was_active = False
         if self.ticker:
@@ -468,11 +481,53 @@ class Popup(Gtk.Window):
         elif not overlay.is_wayland():
             self._place_x11(x, y)
         self.shown_at = time.monotonic()
+        log.info("window", "popup opened: %s, %s" % (self.kind[0], "layer-shell" if self.layer else
+                                                     "Wayland" if overlay.is_wayland() else "X11"))
         self.show()
         self.present()
         if hasattr(self.view, "focus"):
             self.view.focus()
         self.ticker = GLib.timeout_add_seconds(10, self._tick)
+
+    # ---- the report for support
+
+    def toast(self, text=support.COPIED):
+        self.toast_text.set_text(tr(text))
+        self.toast_box.show()
+        if self.toast_hide:
+            GLib.source_remove(self.toast_hide)
+
+        def hide():
+            self.toast_hide = None
+            self.toast_box.hide()
+            self.resize(WIDTH, 1)
+            return False
+        self.toast_hide = GLib.timeout_add_seconds(6, hide)
+
+    def copy_report(self):
+        """The report on the clipboard once the popup has the focus (Wayland gives
+        the clipboard to the focused app only); a window manager that never says
+        so gets it after a moment anyway."""
+        if self.is_active():
+            self._copy_now()
+            return
+        if self.copy_wait:
+            return
+
+        def finish(by_timeout=False):
+            handler, source = self.copy_wait
+            self.copy_wait = None
+            self.disconnect(handler)
+            if not by_timeout:
+                GLib.source_remove(source)
+            self._copy_now()
+            return False
+        handler = self.connect("notify::is-active", lambda *_: self.is_active() and finish())
+        self.copy_wait = (handler, GLib.timeout_add(1500, finish, True))
+
+    def _copy_now(self):
+        if self.app.reports.copy():
+            self.toast()
 
     def _tick(self):
         if isinstance(self.view, MainView):

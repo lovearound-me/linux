@@ -16,7 +16,7 @@ import os
 
 from gi.repository import Gdk, Gio, GLib
 
-from . import config
+from . import config, log
 from .overlay import ShellExtension, is_wayland
 
 KWIN_IFACE = """
@@ -55,15 +55,17 @@ class Presenting:
         try:
             self.registration = connection.register_object(object_path_base + "/KWin", info.interfaces[0],
                                                            self._kwin_call, None, None)
-        except GLib.Error:
+        except GLib.Error as error:
+            log.warning("presenting", "KWin: can't export SetFullScreen: %s" % error.message)
             return
         try:
             self._scripting("unloadScript", GLib.Variant("(s)", (KWIN_SCRIPT,)))
             self._scripting("loadScript", GLib.Variant("(ss)", (path, KWIN_SCRIPT)))
             self._scripting("start", None)
             self.kwin_loaded = True
-        except GLib.Error:
-            pass
+            log.info("presenting", "KWin script loaded")
+        except GLib.Error as error:
+            log.warning("presenting", "KWin script not loaded: %s" % error.message)
 
     def _scripting(self, method, args):
         return self.bus.call_sync("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", method, args,
@@ -72,6 +74,7 @@ class Presenting:
     def _kwin_call(self, connection, sender, path, iface, method, params, invocation):
         if method == "SetFullScreen":
             self.kwin_fullscreen = params.unpack()[0]
+            log.info("presenting", "KWin: full screen %s" % ("on" if self.kwin_fullscreen else "off"))
         invocation.return_value(None)
 
     def stop(self):

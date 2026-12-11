@@ -133,7 +133,8 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(m.contacts[0].invite_url, "https://lovearound.me/i/QK4TR-7ZPMA")
             self.assertIsNone(next(c for c in m.contacts if c.label == "Серёжа").invite_url)
 
-            actions = {k: (lambda: None) for k in ("popup", "book", "add", "updates", "quit", "settings", "toggle")}
+            actions = {k: (lambda: None) for k in ("popup", "book", "add", "updates", "quit", "settings", "toggle",
+                                                    "report", "copy-report", "log-folder")}
             keys = [item.key for item in tray.menu_items(m, actions)]
             self.assertIn("anyone", keys)
             # Five close and four others: a short book fits whole.

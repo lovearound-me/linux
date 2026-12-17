@@ -110,7 +110,10 @@ class App(Gtk.Application):
         else:
             log.warning("tray", "no D-Bus session connection: no tray")
 
-        self.system.on_wake(lambda: model.stream.restart("woke up from sleep"))
+        def woke():
+            model.stream.restart("woke up from sleep")
+            model.changed()  # the minutes, which no timer counted in the sleep
+        self.system.on_wake(woke)
         self._install_monitor = self.system.watch_install(self._new_version)
         get_sh = update.installed_get_sh()
         if get_sh:

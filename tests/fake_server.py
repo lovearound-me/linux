@@ -73,6 +73,12 @@ def handle(server, msg, path, query):
                 if conn.get_state() == Soup.WebsocketState.OPEN:
                     conn.send_text(json.dumps({"type": "event", "event": {"type": "signal", "v": 1}}))
             return reply(msg, 200, {"sockets": len(fake.sockets)})
+        if what == "send":
+            # Any message, as it is, to every socket.
+            for conn in fake.sockets:
+                if conn.get_state() == Soup.WebsocketState.OPEN:
+                    conn.send_text(raw.decode())
+            return reply(msg, 200, {})
         if what == "seed":
             fake.seed(json.loads(raw)["names"], json.loads(raw).get("close", 5))
             return reply(msg, 200, {})

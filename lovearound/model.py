@@ -9,7 +9,8 @@ from gi.repository import GLib, GObject
 
 from . import config, log, palette, tasks
 from .i18n import tr, trn
-from .api import API, APIError, anyone_sent_after_429
+from .anyone_wait import AnyoneWait, boottime
+from .api import API, APIError
 from .auth import Auth, AuthError, SecretStore
 from .http import Unreachable
 from .settings import Settings
@@ -138,7 +139,11 @@ class AppModel(GObject.Object):
         # GNOME hasn't seen the extension that draws the glow yet: it was
         # installed after this login. Set by the app.
         self.needs_relogin = False
+        # The hour between signals to anyone.
+        self.anyone = AnyoneWait(self.settings)
         self.anyone_sending = False
+        # The send to anyone on its way; signed out meanwhile, its answer is nobody's.
+        self._anyone_send = None
         # The device just made in Settings → Устройства: its token is shown once.
         self.created_device = None
         self.last_shown = 0.0
@@ -157,6 +162,7 @@ class AppModel(GObject.Object):
         # Not halfway through saving a new order: that would show it half-applied.
         self.stream.on_sync = lambda: self.serial.after(self.reload)
         self.stream.on_bad_device = self._device_gone
+        self.stream.on_limits = self._limits
 
         # A pause ends by itself.
         GLib.timeout_add_seconds(30, self._pause_tick)
@@ -427,13 +433,19 @@ class AppModel(GObject.Object):
         if self.anyone_wait() is not None or self.anyone_sending:
             return
         log.info("signal", "sending to anyone")
+        started_at = boottime()
+        send = self._anyone_send = object()
         self.anyone_sending = True
         self.changed()
 
+        # What `limits` says meanwhile goes into self.anyone by itself; a
+        # failure leaves that as it is.
         def ok(_):
             log.info("signal", "sent to anyone")
+            if self._anyone_send is not send:
+                return
             self.anyone_sending = False
-            self.settings["anyoneSentAt"] = time.time()
+            self.anyone.accepted(started_at)
             self.problem = None
             if self.overlay:
                 self.overlay.play(palette.STAR, "stars", DEFAULT_EMOJI, self.calm_effect)
@@ -441,12 +453,14 @@ class AppModel(GObject.Object):
 
         def fail(error):
             log.warning("signal", "not sent to anyone: %s" % error)
+            if self._anyone_send is not send:
+                return
             self.anyone_sending = False
             if isinstance(error, AuthError) and error.ends_session:
                 self._session_lost(error)
             elif isinstance(error, APIError) and error.status == 429:
                 # Sent from another device this hour: the server says how long is left.
-                self.settings["anyoneSentAt"] = anyone_sent_after_429(time.time(), error.retry_after)
+                self.anyone.refused(error.retry_after)
                 self.problem = None
             else:
                 self.problem = tr("Не улетело, проверь интернет")
@@ -454,18 +468,17 @@ class AppModel(GObject.Object):
 
         tasks.run(self.api.signal_anyone, done=ok, fail=fail)
 
-    def anyone_wait(self, now=None):
-        """Whole minutes until the next signal to anyone, or None if it can go now."""
-        sent_at = self.settings["anyoneSentAt"]
-        if sent_at is None:
-            return None
-        left = sent_at + 3600 - (now or time.time())
-        return -int(-left // 60) if left > 0 else None
+    def _limits(self, seconds, opened_at):
+        self.anyone.told(seconds, opened_at)
+        self.changed()
 
-    def anyone_just_sent(self, now=None):
-        """"Улетело" only right after: later in the hour it would be stale."""
-        sent_at = self.settings["anyoneSentAt"]
-        return sent_at is not None and (now or time.time()) - sent_at < 120
+    def anyone_wait(self):
+        """Whole minutes until the next signal to anyone, or None if it can go now."""
+        return self.anyone.minutes()
+
+    def anyone_just_sent(self):
+        """One has just gone from this computer: "Улетело"."""
+        return self.anyone.just_sent()
 
     @property
     def signal_color(self):
@@ -831,6 +844,9 @@ class AppModel(GObject.Object):
         self.stream.device = None
         self.no_room_for_device = False
         self.auth.sign_out()
+        self._anyone_send = None
+        self.anyone_sending = False
+        self.anyone.clear()
         if self._going_offline:
             GLib.source_remove(self._going_offline)
             self._going_offline = None

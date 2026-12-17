@@ -6,6 +6,7 @@ import urllib.parse
 from gi.repository import Gio, GLib, Soup
 
 from . import config, log, tasks
+from .anyone_wait import boottime, limits_seconds
 from .auth import AuthError
 
 PING = 30
@@ -30,6 +31,9 @@ class Stream:
         # The address book may have changed: on every (re)connect, since events
         # could be missed while offline, and on a "sync" hint from the server.
         self.on_sync = lambda: None
+        # `limits`: seconds until the next signal to anyone, and when the socket
+        # that says so was opened (by anyone_wait.boottime).
+        self.on_limits = lambda seconds, opened_at: None
         # True once the server said "ready" on the current socket, false when it is gone.
         self.on_online = lambda up: None
 
@@ -45,6 +49,7 @@ class Stream:
         self.refresh_token = False
         self.online = False
         self.last_heard = 0.0
+        self.opened_at = 0.0
         self.watchdog = None
         self.retry = None
         self.monitor = Gio.NetworkMonitor.get_default()
@@ -125,6 +130,7 @@ class Stream:
         headers.append("Authorization", "Bearer " + token)
         headers.append("X-Client", config.CLIENT)
         self.cancellable = Gio.Cancellable()
+        self.opened_at = boottime()
         self.session.websocket_connect_async(msg, None, None, GLib.PRIORITY_DEFAULT, self.cancellable,
                                              self._connected, (gen, msg))
 
@@ -199,6 +205,12 @@ class Stream:
         elif kind == "sync":
             log.info("stream", "sync: the book changed")
             self.on_sync()
+        elif kind == "limits":
+            seconds = limits_seconds(msg)
+            if seconds is None:
+                return log.warning("stream", "limits without a time this version can read")
+            log.info("stream", "limits: the next signal to anyone in %d s" % seconds)
+            self.on_limits(seconds, self.opened_at)
         elif kind == "event":
             # Unknown types and versions are ignored, so old apps survive new events.
             event = msg.get("event")

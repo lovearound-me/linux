@@ -1,10 +1,12 @@
 """Sign-in, the API, the stream and the menu against tests/fake_server.py."""
+import collections
 import json
 import os
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.parse
 import urllib.request
@@ -12,6 +14,7 @@ import urllib.request
 from lovearound import config, signinbox, tray
 from lovearound.api import APIError
 from lovearound.auth import Auth, AuthError, MemoryStore, Session
+from lovearound.http import Unreachable
 from lovearound.model import AppModel
 from lovearound.settings import Settings
 from tests import until
@@ -246,11 +249,82 @@ class ServerTest(unittest.TestCase):
             m.signed_in = True
             m.send_to_anyone()
             self.assertTrue(until(lambda: settings["anyoneSentAt"] is not None))
-            settings["anyoneSentAt"] = None
+            m.anyone.clear()
             m.send_to_anyone()
             self.assertTrue(until(lambda: settings["anyoneSentAt"] is not None))
             # The fake server says 600 s are left of its hour.
             self.assertAlmostEqual(m.anyone_wait(), 10, delta=1)
+
+    def push_limits(self, message):
+        urllib.request.urlopen(urllib.request.Request(self.base + "/test/send", data=message.encode())).close()
+
+    def test_the_hour_of_anyone_comes_over_the_socket(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = AppModel(Auth(MemoryStore(Session("uid", "me@example.com", "refresh-1"))), Settings(os.path.join(tmp, "settings.json")))
+            m.overlay = FakeOverlay()
+            m.start()
+            self.assertTrue(until(lambda: m.online and m.settings["device"] and self.state()["stream_devices"][-1] == m.settings["device"]["id"]))
+            changes = []
+            m.connect("changed", lambda _: changes.append(m.anyone_wait()))
+
+            def label():
+                return next(i for i in tray.menu_items(m, collections.defaultdict(str)) if i.key == "anyone").label
+
+            # One went from another device: the menu says when, and not «Улетело».
+            self.push_limits('{"type": "limits", "anyone_in": 3540}')
+            self.assertTrue(until(lambda: 59 in changes))
+            self.assertEqual(label(), "Кому-нибудь — через 59 мин")
+            self.push_limits('{"type": "limits", "anyone_in": 3600}')
+            self.assertTrue(until(lambda: 60 in changes))
+            self.assertEqual(label(), "Кому-нибудь — через 60 мин")
+            for bad in ('{"type": "limits"}', '{"type": "limits", "anyone_in": "0"}', '{"type": "limits", "anyone_in": -1}'):
+                self.push_limits(bad)
+            until(lambda: False, timeout=0.3)
+            self.assertEqual(m.anyone_wait(), 60)
+            self.push_limits('{"type": "limits", "anyone_in": 0}')
+            self.assertTrue(until(lambda: m.anyone_wait() is None))
+            self.assertEqual(label(), "Кому-нибудь на свете")
+
+            # `limits` while a send is on its way; then the answer, or none.
+            answer, result = threading.Event(), []
+
+            def signal_anyone():
+                answer.wait(5)
+                if result:
+                    raise result[0]
+            m.api.signal_anyone = signal_anyone
+            result.append(Unreachable("no network"))
+            m.send_to_anyone()
+            self.push_limits('{"type": "limits", "anyone_in": 1800}')
+            self.assertTrue(until(lambda: m.anyone_wait() == 30))
+            answer.set()
+            self.assertTrue(until(lambda: not m.anyone_sending))
+            self.assertEqual((m.anyone_wait(), m.anyone_just_sent()), (30, False))
+
+            self.push_limits('{"type": "limits", "anyone_in": 0}')
+            self.assertTrue(until(lambda: m.anyone_wait() is None))
+            answer.clear()
+            result.clear()
+            m.send_to_anyone()
+            self.push_limits('{"type": "limits", "anyone_in": 3600}')
+            self.assertTrue(until(lambda: m.anyone_wait() == 60))
+            self.assertEqual(label(), "Кому-нибудь — через 60 мин")
+            answer.set()
+            self.assertTrue(until(lambda: label() == "Улетело кому-то ♥"))
+            # The socket was open before the answer: it can't shorten the hour.
+            self.push_limits('{"type": "limits", "anyone_in": 0}')
+            until(lambda: False, timeout=0.3)
+            self.assertEqual(m.anyone_wait(), 60)
+
+            # Signed out with an answer still on its way: nothing is left of the hour.
+            m.anyone.clear()
+            answer.clear()
+            m.send_to_anyone()
+            m.sign_out()
+            answer.set()
+            until(lambda: False, timeout=0.3)
+            self.assertEqual((m.anyone_wait(), m.anyone_just_sent(), m.anyone_sending), (None, False, False))
+            self.assertIsNone(m.settings["anyoneSentAt"])
 
     def test_api_errors(self):
         from lovearound.api import API

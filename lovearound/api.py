@@ -74,14 +74,6 @@ def too_many_key(retry_after):
     return N_("Слишком много попыток, попробуй через несколько минут")
 
 
-def anyone_sent_after_429(now, retry_after):
-    """When the last signal to anyone went (seconds), for a 429 to one: the server says how
-    long is left of its hour. Not known: as if it went two minutes ago."""
-    if retry_after is None:
-        return now - 120
-    return now - (3600 - retry_after)
-
-
 class APIError(Exception):
     def __init__(self, status, message="", retry_after=None):
         super().__init__("%d %s" % (status, message))

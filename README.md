@@ -124,6 +124,7 @@ The window hides on Escape and on losing focus, like a menu.
 | `lovearound/api.py` | `/v1` client; retries once on 401 with a fresh token |
 | `lovearound/stream.py` | `WS /v1/stream` (libsoup 3), ping every 30 s, 1→60 s backoff, reconnect after sleep and network changes |
 | `lovearound/model.py` | state, local settings, pause, `lovearound://` links |
+| `lovearound/anyone_wait.py` | the hour between signals to anyone, whichever device sent the last one: from the socket (`limits`) and the answers to a send |
 | `lovearound/tray.py` | StatusNotifierItem + dbusmenu |
 | `lovearound/overlay.py`, `lovearound/effect.py` | the effect: GNOME extension / layer-shell / X11 / notification; the glow and emoji in cairo |
 | `lovearound/presenting.py`, `kwin/fullscreen.js` | full screen, mirroring, screen sharing |

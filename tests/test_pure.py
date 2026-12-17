@@ -435,8 +435,136 @@ class TooManyTest(unittest.TestCase):
         self.assertEqual(str(APIError(409, "no_token")), "Подключи заново по коду")
         self.assertEqual(str(APIError(409, "too_many_devices")), "Устройств уже много, отключи лишние")
 
-    def test_anyone_sent_at(self):
-        from lovearound.api import anyone_sent_after_429
-        # 600 s left of the server's hour: it went 3000 s ago.
-        self.assertEqual(anyone_sent_after_429(10000.0, 600), 7000.0)
-        self.assertEqual(anyone_sent_after_429(10000.0, None), 9880.0)
+
+class AnyoneWaitTest(unittest.TestCase):
+    """The hour of signals to anyone: what the server's words do to it, in whatever order they come."""
+
+    def setUp(self):
+        # Since the computer started, and on the wall: only the second one jumps.
+        self.now, self.wall = 1000.0, 1790000000.0
+        self.settings = {"anyoneSentAt": None}
+        self.wait = self.process()
+
+    def process(self):
+        from lovearound.anyone_wait import AnyoneWait
+        return AnyoneWait(self.settings, lambda: self.now, lambda: self.wall)
+
+    def run_for(self, seconds):
+        self.now += seconds
+        self.wall += seconds
+
+    def test_only_whole_seconds_within_the_hour_are_read(self):
+        import json
+        from lovearound.anyone_wait import limits_seconds
+
+        def read(value):
+            return limits_seconds(json.loads('{"type": "limits", "anyone_in": %s}' % value))
+        self.assertEqual([read("3540"), read("0"), read("3600")], [3540, 0, 3600])
+        for bad in ('"0"', "null", "true", "false", "0.5", "-1", "3601", "1e99", "{}", "[0]"):
+            self.assertIsNone(read(bad), bad)
+        self.assertIsNone(limits_seconds({"type": "limits"}))
+
+    def test_the_servers_seconds_replace_what_was_known(self):
+        for seconds, minutes in ((3540, 59), (61, 2), (0, None)):
+            self.wait.told(seconds, self.now)
+            self.assertEqual(self.wait.minutes(), minutes)
+
+    def test_it_counts_down_to_nothing(self):
+        self.wait.told(120, self.now)
+        self.run_for(60)
+        self.assertEqual(self.wait.minutes(), 1)
+        self.run_for(60)
+        self.assertIsNone(self.wait.minutes())
+
+    def test_the_clock_on_the_wall_changes_nothing_while_the_app_runs(self):
+        self.wait.told(1800, self.now)
+        self.wall += 5 * 3600
+        self.assertEqual(self.wait.minutes(), 30)
+        self.wall -= 30 * 3600
+        self.assertEqual(self.wait.minutes(), 30)
+
+    def test_the_next_start_goes_on_from_the_saved_time(self):
+        self.wait.told(1800, self.now)
+        self.run_for(600)
+        self.now = 5.0  # the computer was restarted
+        self.assertEqual(self.process().minutes(), 20)
+        self.wall -= 30 * 3600
+        self.assertEqual(self.process().minutes(), 60)  # an hour at most
+        self.wait.told(0, self.now)
+        self.assertIsNone(self.process().minutes())
+
+    def test_the_time_an_older_version_saved_counts(self):
+        self.settings["anyoneSentAt"] = self.wall - 50 * 60
+        self.assertEqual(self.process().minutes(), 10)
+        self.assertFalse(self.process().just_sent())
+
+    def test_accepted_is_a_whole_hour_and_flew_from_here(self):
+        self.wait.accepted(self.now)
+        self.assertEqual(self.wait.minutes(), 60)
+        self.run_for(119)
+        self.assertTrue(self.wait.just_sent())
+        self.run_for(1)
+        self.assertFalse(self.wait.just_sent())
+
+    def test_a_signal_from_elsewhere_did_not_fly_from_here(self):
+        self.wait.told(3600, self.now)
+        self.assertEqual((self.wait.minutes(), self.wait.just_sent()), (60, False))
+        for seconds in (3600, None):
+            self.wait.refused(seconds)
+            self.assertFalse(self.wait.just_sent())
+
+    def test_a_late_answer_does_not_begin_the_hour_again(self):
+        started = self.now
+        self.run_for(1)
+        self.wait.told(3600, started - 5)
+        self.run_for(59)
+        self.wait.accepted(started)
+        self.run_for(1)
+        self.assertEqual((self.wait.minutes(), self.wait.just_sent()), (59, True))
+
+    def test_an_old_zero_during_the_send_gives_way_to_the_answer(self):
+        self.wait.told(0, self.now - 1)
+        self.wait.accepted(self.now)
+        self.assertEqual(self.wait.minutes(), 60)
+
+    def test_an_old_zero_after_the_answer_is_not_taken(self):
+        opened = self.now
+        self.run_for(1)
+        self.wait.accepted(self.now)
+        self.run_for(1)
+        self.wait.told(0, opened)
+        self.assertEqual(self.wait.minutes(), 60)
+
+    def test_a_socket_opened_after_the_answer_is_believed(self):
+        self.wait.accepted(self.now)
+        self.run_for(60)
+        self.wait.told(0, self.now)
+        self.assertIsNone(self.wait.minutes())
+
+    def test_refused_waits_what_the_server_says_within_the_hour(self):
+        self.wait.refused(25 * 60)
+        self.assertEqual(self.wait.minutes(), 25)
+        self.wait.told(0, self.now - 1)
+        self.assertEqual(self.wait.minutes(), 25)
+        self.wait.clear()
+        self.wait.refused(9000)
+        self.assertEqual(self.wait.minutes(), 60)
+
+    def test_refused_without_a_time(self):
+        self.wait.refused(None)
+        self.assertEqual(self.wait.minutes(), 60)
+        self.wait.told(1200, self.now - 1)
+        self.wait.refused(None)
+        self.assertEqual(self.wait.minutes(), 20)
+
+    def test_a_late_refusal_does_not_shorten_a_newer_hour(self):
+        self.wait.told(3600, self.now - 5)
+        self.wait.refused(1)
+        self.assertEqual(self.wait.minutes(), 60)
+
+    def test_signed_out_nothing_is_left(self):
+        self.wait.accepted(self.now)
+        self.wait.clear()
+        self.assertEqual((self.wait.minutes(), self.wait.just_sent(), self.process().minutes()), (None, False, None))
+        self.wait.told(600, self.now - 1)  # not even for a socket opened before
+        self.assertEqual(self.wait.minutes(), 10)

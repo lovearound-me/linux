@@ -244,14 +244,13 @@ class MainView(Gtk.Box):
     def tick(self):
         """The caption under the circles and the ring of the one for anyone."""
         model = self.model
-        now = time.time()
-        wait = model.anyone_wait(now)
+        wait = model.anyone_wait()
         if self.anyone:
             self.anyone.update(wait=wait, sending=model.anyone_sending)
             parent = self.anyone.get_parent()
             parent.set_tooltip_text(tr("Кому-нибудь на свете: снова через {n} мин", n=wait) if wait else
                                     tr("Кому-нибудь на свете: сигнал уйдёт случайному человеку, раз в час. Он не узнает, от кого."))
-        just = model.anyone_just_sent(now)
+        just = model.anyone_just_sent()
         close = model.close_contacts
         focus_id = model.sent or self.hovered
         focus = next((c for c in close if c.id == focus_id), None)

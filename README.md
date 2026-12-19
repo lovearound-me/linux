@@ -43,7 +43,9 @@ Same as the [Mac app](https://github.com/lovearound-me/mac#readme):
   signals itself.
 - The window: "О ком ты сейчас думаешь?", the sparkles circle for
   "Кому-нибудь на свете", the close people as circles (dragged to reorder),
-  "+" to add by link, search over the whole book, "Твой Love ID" with
+  "+" to add by link, search over the whole book, a scrollable list of all
+  other contacts (most recently sent to first when the window opens),
+  "Твой Love ID" with
   "Скопировать"; before that, sign-in.
 - The book and the settings (Сигнал / Когда / Устройства / Аккаунт) are
   windows, like on the Mac.

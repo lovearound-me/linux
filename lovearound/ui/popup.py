@@ -1,5 +1,5 @@
 """The window behind the heart: «О ком ты сейчас думаешь?», the circles, the
-recent people and the Love ID; sign-in before that; adding someone by a link.
+other contacts and the Love ID; sign-in before that; adding someone by a link.
 
 Where it opens: on KDE and wlroots a layer-shell surface next to the tray
 (the click's coordinates come with Activate); on GNOME's Wayland a plain
@@ -39,6 +39,8 @@ class MainView(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.model = model
         self.system = system
+        # Keep the confirmation and repeated clicks on the same row.
+        self.last_sent_at_opening = dict(model.get("lastSent"))
         self.hovered = None
         self.signature = None
         self.circles = {}
@@ -75,10 +77,22 @@ class MainView(Gtk.Box):
         self.pack_start(self.empty, False, False, 0)
 
         self.search = w.search_entry("")
-        self.search.connect("search-changed", lambda _: self._fill_list())
+        self.search.connect("search-changed", self._search_changed)
         self.pack_start(self.search, False, False, 0)
         self.list = w.vbox(2)
-        self.pack_start(self.list, False, False, 0)
+        self.scroll = Gtk.ScrolledWindow()
+        self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        # Five 42px rows, their gaps and half of the sixth row.
+        self.scroll.set_max_content_height(5 * (42 + 2) + 21)
+        self.scroll.set_propagate_natural_height(True)
+        self.scroll.add(self.list)
+        self.list.set_focus_vadjustment(self.scroll.get_vadjustment())
+        self.heading = w.caption(tr("Остальные"))
+        self.heading.set_margin_start(10)
+        self.heading.set_margin_bottom(2)
+        self.results = w.vbox(2, self.heading, self.scroll)
+        self.results.show_all()
+        self.pack_start(self.results, False, False, 0)
 
         self.separator = Gtk.Separator()
         self.separator.set_margin_top(2)
@@ -90,7 +104,7 @@ class MainView(Gtk.Box):
 
         self.problem = w.label("", "danger", "small", wrap=True, width_chars=36)
         self.pack_start(self.problem, False, False, 0)
-        for widget in (self.empty, self.search, self.list, self.separator, self.problem):
+        for widget in (self.empty, self.search, self.results, self.separator, self.problem):
             widget.set_no_show_all(True)
 
     # ---- the pieces
@@ -277,36 +291,24 @@ class MainView(Gtk.Box):
         for name in names:
             context.add_class(name)
 
+    def _search_changed(self, _entry):
+        self.scroll.get_vadjustment().set_value(0)
+        self._fill_list()
+
     def _fill_list(self):
-        model = self.model
         w.clear(self.list)
         query = self.search.get_text().strip()
-        if query:
-            found = model.find(query)
-            for contact in found:
-                self.list.pack_start(self._row(contact), False, False, 0)
-            if not found:
-                nobody = w.label(tr("Никого с таким именем"), "muted", xalign=0.5)
-                nobody.set_margin_top(14)
-                nobody.set_margin_bottom(14)
-                self.list.pack_start(nobody, False, False, 0)
-        elif model.contacts and model.other_contacts:
-            # A short book fits whole; a long one shows the recent few.
-            others = model.other_contacts
-            shown = others if len(others) <= 5 else others[:4]
-            heading = w.caption(tr("Недавние") if len(shown) < len(others) else tr("Остальные"))
-            heading.set_margin_start(10)
-            heading.set_margin_bottom(2)
-            self.list.pack_start(heading, False, False, 0)
-            for contact in shown:
-                self.list.pack_start(self._row(contact), False, False, 0)
-            if len(shown) < len(others):
-                book = w.link_row("x-office-address-book-symbolic", tr("Вся книга · {n}", n=len(model.contacts)),
-                                  lambda: model.emit("open-book", ""))
-                book.set_margin_start(6)
-                self.list.pack_start(book, False, False, 0)
-        self.list.set_visible(bool(self.list.get_children()))
+        contacts = self.model.find(query) if query else self.model.others_by_recency(self.last_sent_at_opening)
+        self.heading.set_visible(not query)
+        for contact in contacts:
+            self.list.pack_start(self._row(contact), False, False, 0)
+        if query and not contacts:
+            nobody = w.label(tr("Никого с таким именем"), "muted", xalign=0.5)
+            nobody.set_margin_top(14)
+            nobody.set_margin_bottom(14)
+            self.list.pack_start(nobody, False, False, 0)
         self.list.show_all()
+        self.results.set_visible(bool(query or contacts))
 
     def _row(self, contact):
         """A person in the book: a row with a name, a click sends."""
@@ -339,7 +341,9 @@ class MainView(Gtk.Box):
 
     def reset(self):
         """Each opening starts from an empty search."""
+        self.last_sent_at_opening = dict(self.model.get("lastSent"))
         self.search.set_text("")
+        self.scroll.get_vadjustment().set_value(0)
         self.hovered = None
 
 

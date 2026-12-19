@@ -566,7 +566,9 @@ class AppModel(GObject.Object):
     @property
     def other_contacts(self):
         """Everyone else, the most recently signalled first, then by name."""
-        last = self.settings["lastSent"]
+        return self.others_by_recency(self.settings["lastSent"])
+
+    def others_by_recency(self, last):
         return sorted((c for c in self.contacts if not c.close),
                       key=lambda c: (-last.get(c.id, 0), sort_key(c.label)))
 

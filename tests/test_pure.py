@@ -401,7 +401,7 @@ class DeviceKindsTest(unittest.TestCase):
         for kind in ("ios", "macos", "telegram"):
             self.assertEqual(k.sections(self.device(kind)), apps, kind)
         self.assertEqual(k.sections(self.device("wearos", requested_capabilities=["receive", "send"])),
-                         ["who", "book", "does", "name"])
+                         ["who", "does", "name"])
         self.assertEqual(k.sections(self.device("custom")), ["who", "does", "name", "token"])
 
     def test_removal_and_groups(self):

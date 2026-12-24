@@ -89,19 +89,13 @@ def _status(d, now, hhmm, ago):
     return N_("ещё не подключался"), {}, None
 
 
-def _may(d, capability):
-    return d.requested_capabilities is None or capability in d.requested_capabilities
-
-
 def sections(d):
-    """The card's parts, in order: receive, who, book, does, name, token."""
+    """The card's parts, in order: receive, who, does, name, token."""
     if kind_info(d.kind)[0] == "apps":
         return ["receive", "who", "name"]
     out = []
     if d.link != "phone":
         out.append("who")
-    if is_watch(d) or (d.about and _may(d, "send")):
-        out.append("book")
     out += ["does", "name"]
     if d.requested_capabilities is None and not is_watch(d) and d.link != "phone":
         out.append("token")

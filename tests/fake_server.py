@@ -210,7 +210,7 @@ def demo_devices():
         {"id": "a5", "kind": "telegram", "name": "Telegram", "capabilities": [], "requested_capabilities": receive,
          "accept_anyone": True, "blocked": True},
         {"id": "d1", "kind": "wearos", "name": "Galaxy Watch", "capabilities": ["receive", "send"],
-         "requested_capabilities": ["receive", "send"], "book": "close", "last_seen_at": at(-0.1)},
+         "requested_capabilities": ["receive", "send"], "last_seen_at": at(-0.1)},
         {"id": "d2", "kind": "lamp", "name": "Котик на полке", "capabilities": receive, "requested_capabilities": receive,
          "online": True, "accept_anyone": True, "quiet_hours": quiet},
         {"id": "d3", "kind": "custom", "name": "Кнопка на столе", "capabilities": ["send"], "last_seen_at": at(-0.1)},

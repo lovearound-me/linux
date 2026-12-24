@@ -367,20 +367,6 @@ class DevicesTab(Gtk.Box):
                 device, {"quiet_hours": {"from": "23:00", "to": "08:00", "tz": local_tz()} if on else None})))
             if quiet:
                 rows.append(self._quiet_row(device, quiet))
-        if "book" in parts:
-            combo = Gtk.ComboBoxText()
-            combo.append("all", tr("все из книги"))
-            combo.append("close", tr("близкие"))
-            if isinstance(device.book, list):
-                combo.append("chosen", tr("выбранные на телефоне"))
-            combo.set_active_id("chosen" if isinstance(device.book, list) else device.book or "all")
-            combo.connect("changed", lambda c: c.get_active_id() in ("all", "close")
-                          and self.change(device, {"book": c.get_active_id()}))
-            row = Gtk.Box(spacing=8)
-            w.classes(row, "switchrow")
-            row.pack_start(w.label(tr("Кто в списке")), True, True, 0)
-            row.pack_end(combo, False, False, 0)
-            rows.append(row)
         separated = []
         for i, row in enumerate(rows):
             if i:

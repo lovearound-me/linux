@@ -44,8 +44,6 @@ class Device:
     accept_anyone: bool = False
     # {"from": "23:00", "to": "08:00", "tz": "Europe/Lisbon"} or None.
     quiet_hours: dict = None
-    # "all", "close" or a list of contact ids.
-    book: object = None
     # A phone's pause: no notification until then.
     paused_until: str = None
     # Telegram: «Принимает» went off because the bot is blocked.
@@ -60,7 +58,7 @@ class Device:
         requested = j.get("requested_capabilities")
         return cls(str(j["id"]), j.get("name") or "", list(j.get("capabilities") or []), j.get("last_seen_at"),
                    j.get("kind"), bool(j.get("online")), list(requested) if isinstance(requested, list) else None,
-                   bool(j.get("accept_anyone")), j.get("quiet_hours") or None, j.get("book"), j.get("paused_until"),
+                   bool(j.get("accept_anyone")), j.get("quiet_hours") or None, j.get("paused_until"),
                    bool(j.get("blocked")), j.get("about") or None, j.get("link"))
 
 
@@ -149,7 +147,7 @@ class API:
         self._request("DELETE", "v1/devices/" + id_)
 
     def change_device(self, id_, change):
-        """Name, capabilities, accept_anyone, quiet_hours, book: the device as it is after."""
+        """Name, capabilities, accept_anyone, quiet_hours: the device as it is after."""
         return Device.from_json(self._request("PATCH", "v1/devices/" + id_, change))
 
     def new_device_token(self, id_):
